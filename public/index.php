@@ -6,6 +6,7 @@ declare(strict_types=1);
  * Builds HTTP routes for the local charger emulator API.
  */
 use ChargerEmulator\Controller\StationController;
+use ChargerEmulator\Controller\OutletActionController;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Http\Response;
 use ChargerEmulator\Http\Router;
@@ -29,14 +30,28 @@ try {
 try {
     $database = Database::connect(getenv('DATA_PATH') ?: dirname(__DIR__) . '/data/emulator.sqlite');
     $outletSessions = new OutletSessionRepository($database);
+    $chargers = new ChargerRepository($database);
+    $logs = new ExchangeRepository($database);
+    $settings = new WorkspaceSettingsRepository($database);
+    $commands = new OcppCommandRepository($database);
+    $availability = new AvailabilityRepository($database);
+    $resets = new ResetRepository($database, $outletSessions);
     $controller = new StationController(
-        new ChargerRepository($database),
-        new ExchangeRepository($database),
-        new WorkspaceSettingsRepository($database),
-        new OcppCommandRepository($database),
+        $chargers,
+        $logs,
+        $settings,
+        $commands,
         $outletSessions,
-        new AvailabilityRepository($database),
-        new ResetRepository($database, $outletSessions),
+        $availability,
+        $resets,
+    );
+    $outletActions = new OutletActionController(
+        $chargers,
+        $commands,
+        $outletSessions,
+        $availability,
+        $resets,
+        $settings,
     );
     $router = new Router();
     $router->add('GET', '/api/state', [$controller, 'state']);
@@ -48,9 +63,9 @@ try {
     $router->add('POST', '/api/charger/delete', [$controller, 'delete']);
     $router->add('POST', '/api/boot', [$controller, 'boot']);
     $router->add('POST', '/api/authorize', [$controller, 'authorize']);
-    $router->add('POST', '/api/outlet/plug-in', [$controller, 'plugIn']);
-    $router->add('POST', '/api/outlet/unplug', [$controller, 'unplug']);
-    $router->add('POST', '/api/outlet/charging-state', [$controller, 'setChargingState']);
+    $router->add('POST', '/api/outlet/plug-in', static fn (Request $request): Response => $outletActions->execute($request, 'PlugIn'));
+    $router->add('POST', '/api/outlet/unplug', static fn (Request $request): Response => $outletActions->execute($request, 'Unplug'));
+    $router->add('POST', '/api/outlet/charging-state', static fn (Request $request): Response => $outletActions->execute($request, 'SetChargingState'));
     $router->add('POST', '/api/cold-boot', [$controller, 'coldBoot']);
     $router->add('POST', '/api/log/clear', [$controller, 'clearLog']);
 
