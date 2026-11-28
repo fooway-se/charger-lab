@@ -71,7 +71,7 @@
             <div class="charger-import-intro"><span class="section-kicker">FLEET SETUP</span><h2>Import chargers from CSV</h2><p>Use the station identity and matching AllMeter password for each charger. Passwords are saved with each profile and never shown in the preview or run summaries.</p><p class="import-csms-url">Workspace CSMS URL <code id="charger-import-csms-url"></code></p></div>
             <form id="charger-import-form">
                 <div class="import-source-row"><label>Choose a CSV file<input id="charger-import-file" type="file" accept=".csv,text/csv"></label><span>or paste CSV rows below</span></div>
-                <label>CSV data<textarea id="charger-import-csv" name="csv" rows="6" spellcheck="false" autocomplete="off" placeholder="station_identity,password&#10;charger-001,allmeter-password-001&#10;charger-002,allmeter-password-002"></textarea><small>Required columns: <code>station_identity,password</code>. CSV passwords are sent only to this app and are cleared from the form after import.</small></label>
+                <label>CSV data<textarea id="charger-import-csv" rows="6" spellcheck="false" autocomplete="off" placeholder="station_identity,password&#10;charger-001,allmeter-password-001&#10;charger-002,allmeter-password-002"></textarea><small>Required columns: <code>station_identity,password</code>. CSV passwords are sent only to this app and are cleared from the form after import.</small></label>
                 <div class="form-row import-defaults">
                     <label>Vendor<input name="vendor_name" value="Local Emulator" required></label>
                     <label>Model<input name="model" value="Developer Charger" required></label>

@@ -64,6 +64,7 @@ it('provides a CSV fleet import preview that never exposes imported passwords', 
         ->toContain('id="charger-import-csv"')
         ->toContain('id="charger-import-file"')
         ->toContain('id="charger-import-preview"')
+        ->not->toContain('id="charger-import-csv" name="csv"')
         ->toContain('name="outlet_count"')
         ->toContain('name="outlet_topology"')
         ->and($script)->toContain('/api/charger/import/preview')
