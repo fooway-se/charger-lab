@@ -62,12 +62,13 @@ final class ChargerRepository
     public function create(array $charger): int
     {
         $statement = $this->database->prepare(<<<'SQL'
-            INSERT INTO charger (station_identity, csms_url, csms_password, vendor_name, model, serial_number, outlet_count, outlet_topology, uses_default_csms, boot_status, updated_at)
-            VALUES (:station_identity, :csms_url, :csms_password, :vendor_name, :model, :serial_number, :outlet_count, :outlet_topology, :uses_default_csms, 'Not connected', :updated_at)
+            INSERT INTO charger (station_identity, csms_url, csms_password, vendor_name, model, serial_number, outlet_count, outlet_topology, creation_source, uses_default_csms, boot_status, updated_at)
+            VALUES (:station_identity, :csms_url, :csms_password, :vendor_name, :model, :serial_number, :outlet_count, :outlet_topology, :creation_source, :uses_default_csms, 'Not connected', :updated_at)
             SQL);
         $values = $charger + [
             'outlet_count' => 1,
             'outlet_topology' => 'independent',
+            'creation_source' => 'manual',
             'csms_password' => '',
             'uses_default_csms' => 1,
             'updated_at' => gmdate(DATE_ATOM),
@@ -127,13 +128,15 @@ final class ChargerRepository
                 csms_password = :csms_password,
                 vendor_name = :vendor_name, model = :model, serial_number = :serial_number,
                 uses_default_csms = :uses_default_csms,
-                outlet_count = :outlet_count, outlet_topology = :outlet_topology, updated_at = :updated_at
+                outlet_count = :outlet_count, outlet_topology = :outlet_topology,
+                creation_source = :creation_source, updated_at = :updated_at
             WHERE id = :id
             SQL);
         $current = $this->get($id);
         $values = $charger + [
             'csms_password' => is_array($current) ? $current['csms_password'] : '',
             'uses_default_csms' => 1,
+            'creation_source' => is_array($current) ? $current['creation_source'] : 'manual',
             'updated_at' => gmdate(DATE_ATOM),
             'id' => $id,
         ];

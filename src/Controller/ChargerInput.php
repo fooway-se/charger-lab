@@ -36,8 +36,13 @@ final class ChargerInput
             'serial_number' => $this->stringValue($input, 'serial_number', $current['serial_number']),
             'outlet_count' => $this->integerValue($input, 'outlet_count', (int) $current['outlet_count']),
             'outlet_topology' => $this->stringValue($input, 'outlet_topology', $current['outlet_topology']),
+            'creation_source' => $this->stringValue($input, 'creation_source', $current['creation_source']),
             'uses_default_csms' => $this->booleanValue($input, 'uses_default_csms', (bool) $current['uses_default_csms']),
         ];
+
+        if (!in_array($charger['creation_source'], ['manual', 'csv'], true)) {
+            throw new InvalidArgumentException('Choose a valid charger view.');
+        }
 
         $charger['csms_url'] = $charger['uses_default_csms']
             ? $this->settings->getCsmsUrl()
@@ -229,6 +234,7 @@ final class ChargerInput
                 'serial_number' => '',
                 'outlet_count' => $defaults['outlet_count'],
                 'outlet_topology' => $defaults['outlet_topology'],
+                'creation_source' => 'csv',
                 'uses_default_csms' => true,
             ];
             if (count($previewRows) > 10000) {

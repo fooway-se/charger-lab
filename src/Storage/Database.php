@@ -68,6 +68,7 @@ final class Database
                 serial_number TEXT NOT NULL DEFAULT '',
                 outlet_count INTEGER NOT NULL DEFAULT 1 CHECK (outlet_count BETWEEN 1 AND 16),
                 outlet_topology TEXT NOT NULL DEFAULT 'independent' CHECK (outlet_topology IN ('independent', 'shared')),
+                creation_source TEXT NOT NULL DEFAULT 'manual' CHECK (creation_source IN ('manual', 'csv')),
                 uses_default_csms INTEGER NOT NULL DEFAULT 1 CHECK (uses_default_csms IN (0, 1)),
                 connection_status TEXT NOT NULL DEFAULT 'Not connected',
                 boot_status TEXT NOT NULL DEFAULT 'Not connected',
@@ -84,6 +85,10 @@ final class Database
 
         if (!in_array('outlet_topology', $columns, true)) {
             $pdo->exec("ALTER TABLE charger ADD COLUMN outlet_topology TEXT NOT NULL DEFAULT 'independent'");
+        }
+
+        if (!in_array('creation_source', $columns, true)) {
+            $pdo->exec("ALTER TABLE charger ADD COLUMN creation_source TEXT NOT NULL DEFAULT 'manual'");
         }
 
         if (!in_array('csms_password', $columns, true)) {
@@ -120,6 +125,7 @@ final class Database
                     serial_number TEXT NOT NULL DEFAULT '',
                     outlet_count INTEGER NOT NULL DEFAULT 1 CHECK (outlet_count BETWEEN 1 AND 16),
                     outlet_topology TEXT NOT NULL DEFAULT 'independent' CHECK (outlet_topology IN ('independent', 'shared')),
+                    creation_source TEXT NOT NULL DEFAULT 'manual' CHECK (creation_source IN ('manual', 'csv')),
                     uses_default_csms INTEGER NOT NULL DEFAULT 1 CHECK (uses_default_csms IN (0, 1)),
                     connection_status TEXT NOT NULL DEFAULT 'Not connected',
                     boot_status TEXT NOT NULL DEFAULT 'Not connected',
@@ -131,11 +137,11 @@ final class Database
             $pdo->exec(<<<'SQL'
                 INSERT INTO charger_multi (
                     id, station_identity, csms_url, csms_password, vendor_name, model, serial_number,
-                    outlet_count, outlet_topology, uses_default_csms, connection_status, boot_status,
+                    outlet_count, outlet_topology, creation_source, uses_default_csms, connection_status, boot_status,
                     boot_retry_at, next_transaction_sequence, updated_at
                 )
                 SELECT id, station_identity, csms_url, csms_password, vendor_name, model, serial_number,
-                    outlet_count, outlet_topology, uses_default_csms, connection_status, boot_status,
+                    outlet_count, outlet_topology, creation_source, uses_default_csms, connection_status, boot_status,
                     boot_retry_at, next_transaction_sequence, updated_at
                 FROM charger
                 SQL);
