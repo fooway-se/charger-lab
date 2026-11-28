@@ -31,6 +31,33 @@ final class OcppActionController
         $this->chargerInput = new ChargerInput($this->chargers, $settings);
     }
 
+    public function coldBoot(Request $request): Response
+    {
+        try {
+            $id = $this->chargerInput->chargerId($request->body());
+            $charger = $this->chargers->get($id);
+            if ($charger === null) {
+                throw new InvalidArgumentException('Select a valid charger.');
+            }
+            if ($charger['boot_status'] !== 'Accepted') {
+                return Response::json(409, ['error' => 'Accept BootNotification before cold booting the charger.']);
+            }
+        } catch (InvalidArgumentException $exception) {
+            return Response::json(422, ['error' => $exception->getMessage()]);
+        }
+
+        $commandId = $this->commands->enqueue($id, 'ColdBoot', []);
+        $command = $this->commands->waitForCompletion($commandId);
+        if ($command === null || in_array($command['status'], ['pending', 'processing'], true)) {
+            return Response::json(504, ['error' => 'The station session worker did not respond in time.']);
+        }
+        if ($command['status'] === 'failed') {
+            return Response::json(502, ['error' => $command['error'] ?? 'The charger could not cold boot.']);
+        }
+
+        return Response::json(200, ['notice' => 'Cold boot started.', 'result' => $command['result'] ?? []]);
+    }
+
     public function execute(Request $request, string $action): Response
     {
         $outlet = null;

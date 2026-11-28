@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-use ChargerEmulator\Controller\StationController;
+use ChargerEmulator\Controller\ChargerInput;
+use ChargerEmulator\Controller\StationStatePresenter;
+use ChargerEmulator\Controller\WorkspaceSettingsController;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\AvailabilityRepository;
@@ -27,22 +29,21 @@ it('persists a custom TLS trust certificate without returning its PEM in workspa
     $chargers = new ChargerRepository($database);
     $chargerId = $chargers->createDefault();
     $settings = new WorkspaceSettingsRepository($database);
-    $controller = new StationController(
-        $chargers,
-        new ExchangeRepository($database),
-        $settings,
-        new OcppCommandRepository($database),
-        new OutletSessionRepository($database),
-        new AvailabilityRepository($database),
-        new ResetRepository($database, new OutletSessionRepository($database)),
-    );
-    $saveResponse = $controller->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
+    $settingsController = new WorkspaceSettingsController($settings, new ChargerInput($chargers, $settings));
+    $saveResponse = $settingsController->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
         'tls_server_name' => 'localhost',
         'tls_ca_certificate' => $certificatePem,
         'clear_tls_ca_certificate' => false,
     ]));
-    $stateResponse = $controller->state(new Request('GET', '/api/state', [], [], []));
-    $state = json_decode($stateResponse->body, true, flags: JSON_THROW_ON_ERROR);
+    $state = (new StationStatePresenter(
+        $chargers,
+        new ExchangeRepository($database),
+        $settings,
+        new OutletSessionRepository($database),
+        new AvailabilityRepository($database),
+        new ResetRepository($database, new OutletSessionRepository($database)),
+    ))->build();
+    $stateBody = json_encode($state, JSON_THROW_ON_ERROR);
     $savedTlsSettings = $settings->getTlsSettings();
 
     expect($saveResponse->status)->toBe(200)
@@ -50,9 +51,9 @@ it('persists a custom TLS trust certificate without returning its PEM in workspa
         ->and($savedTlsSettings['tls_ca_certificate'])->toBe($certificatePem)
         ->and($state['settings']['tls_server_name'])->toBe('localhost')
         ->and($state['settings']['has_tls_ca_certificate'])->toBeTrue()
-        ->and($stateResponse->body)->not->toContain($certificatePem);
+        ->and($stateBody)->not->toContain($certificatePem);
 
-    $clearResponse = $controller->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
+    $clearResponse = $settingsController->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
         'tls_server_name' => 'localhost',
         'clear_tls_ca_certificate' => true,
     ]));
@@ -64,21 +65,14 @@ it('rejects invalid TLS hostnames and non-PEM trust certificates', function (): 
     $database = Database::connect(':memory:');
     $chargers = new ChargerRepository($database);
     $chargers->createDefault();
-    $controller = new StationController(
-        $chargers,
-        new ExchangeRepository($database),
-        new WorkspaceSettingsRepository($database),
-        new OcppCommandRepository($database),
-        new OutletSessionRepository($database),
-        new AvailabilityRepository($database),
-        new ResetRepository($database, new OutletSessionRepository($database)),
-    );
+    $settings = new WorkspaceSettingsRepository($database);
+    $settingsController = new WorkspaceSettingsController($settings, new ChargerInput($chargers, $settings));
 
-    $invalidHostResponse = $controller->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
+    $invalidHostResponse = $settingsController->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
         'tls_server_name' => 'localhost/ocpp',
         'tls_ca_certificate' => '',
     ]));
-    $invalidCertificateResponse = $controller->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
+    $invalidCertificateResponse = $settingsController->saveTlsSettings(new Request('POST', '/api/settings/tls', [], [], [
         'tls_server_name' => 'localhost',
         'tls_ca_certificate' => 'not-a-certificate',
     ]));

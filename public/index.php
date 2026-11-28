@@ -8,6 +8,10 @@ declare(strict_types=1);
 use ChargerEmulator\Controller\StationController;
 use ChargerEmulator\Controller\OutletActionController;
 use ChargerEmulator\Controller\OcppActionController;
+use ChargerEmulator\Controller\ChargerInput;
+use ChargerEmulator\Controller\CsmsConnectionController;
+use ChargerEmulator\Controller\StationStatePresenter;
+use ChargerEmulator\Controller\WorkspaceSettingsController;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Http\Response;
 use ChargerEmulator\Http\Router;
@@ -37,15 +41,24 @@ try {
     $commands = new OcppCommandRepository($database);
     $availability = new AvailabilityRepository($database);
     $resets = new ResetRepository($database, $outletSessions);
+    $chargerInput = new ChargerInput($chargers, $settings);
     $controller = new StationController(
         $chargers,
         $logs,
-        $settings,
         $commands,
+        $outletSessions,
+        $chargerInput,
+    );
+    $statePresenter = new StationStatePresenter(
+        $chargers,
+        $logs,
+        $settings,
         $outletSessions,
         $availability,
         $resets,
     );
+    $settingsController = new WorkspaceSettingsController($settings, $chargerInput);
+    $connectionController = new CsmsConnectionController($chargers, $settings, $chargerInput);
     $outletActions = new OutletActionController(
         $chargers,
         $commands,
@@ -63,10 +76,10 @@ try {
         $resets,
     );
     $router = new Router();
-    $router->add('GET', '/api/state', [$controller, 'state']);
-    $router->add('POST', '/api/settings/csms', [$controller, 'saveWorkspaceSettings']);
-    $router->add('POST', '/api/settings/tls', [$controller, 'saveTlsSettings']);
-    $router->add('POST', '/api/connection/test', [$controller, 'testConnection']);
+    $router->add('GET', '/api/state', static fn (Request $request): Response => Response::json(200, $statePresenter->build()));
+    $router->add('POST', '/api/settings/csms', [$settingsController, 'saveCsmsUrl']);
+    $router->add('POST', '/api/settings/tls', [$settingsController, 'saveTlsSettings']);
+    $router->add('POST', '/api/connection/test', [$connectionController, 'testConnection']);
     $router->add('POST', '/api/charger/create', [$controller, 'create']);
     $router->add('POST', '/api/charger', [$controller, 'save']);
     $router->add('POST', '/api/charger/delete', [$controller, 'delete']);
@@ -75,7 +88,7 @@ try {
     $router->add('POST', '/api/outlet/plug-in', static fn (Request $request): Response => $outletActions->execute($request, 'PlugIn'));
     $router->add('POST', '/api/outlet/unplug', static fn (Request $request): Response => $outletActions->execute($request, 'Unplug'));
     $router->add('POST', '/api/outlet/charging-state', static fn (Request $request): Response => $outletActions->execute($request, 'SetChargingState'));
-    $router->add('POST', '/api/cold-boot', [$controller, 'coldBoot']);
+    $router->add('POST', '/api/cold-boot', [$ocppActions, 'coldBoot']);
     $router->add('POST', '/api/log/clear', [$controller, 'clearLog']);
 
     $router->dispatch($request)->send();

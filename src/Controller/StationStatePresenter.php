@@ -35,7 +35,7 @@ final class StationStatePresenter
             if ($charger['uses_default_csms']) {
                 $charger['csms_url'] = $defaultCsmsUrl;
             }
-            $charger = $this->publicCharger($charger);
+            $charger = self::publicCharger($charger);
 
             $outletStates = [];
             foreach ($this->outletSessions->allForCharger((int) $charger['id']) as $outletState) {
@@ -99,7 +99,7 @@ final class StationStatePresenter
         ];
     }
 
-    public function publicCharger(array $charger): array
+    public static function publicCharger(array $charger): array
     {
         $charger['has_password'] = ($charger['csms_password'] ?? '') !== '';
         unset($charger['csms_password']);

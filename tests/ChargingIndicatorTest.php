@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use ChargerEmulator\Controller\StationController;
+use ChargerEmulator\Controller\StationStatePresenter;
 use ChargerEmulator\Domain\OutletMap;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
@@ -44,25 +44,20 @@ it('exposes charging state only for an authorized outlet still offering energy',
     $outletSessions->markOccupied($chargerId, 4, 1, 'stopped-transaction');
     $outletSessions->attachToken($chargerId, 4, 1, 'stopped-transaction', 'TOKEN-4', 1);
     $outletSessions->markRemoteStopRequested($chargerId, 4, 1, 'stopped-transaction', 2);
-    $controller = new StationController(
+    $state = (new StationStatePresenter(
         $chargers,
         new ExchangeRepository($database),
         new WorkspaceSettingsRepository($database),
-        new OcppCommandRepository($database),
         $outletSessions,
         new AvailabilityRepository($database),
         new ResetRepository($database, $outletSessions),
-    );
-
-    $response = $controller->state(new Request('GET', '/api/state', [], [], []));
-    $state = json_decode($response->body, true, flags: JSON_THROW_ON_ERROR);
+    ))->build();
     $chargingByEvse = [];
     foreach ($state['chargers'][0]['outlets'] as $outlet) {
         $chargingByEvse[$outlet['evse_id']] = $outlet['is_charging'] ?? null;
     }
 
-    expect($response->status)->toBe(200)
-        ->and($chargingByEvse)->toBe([
+    expect($chargingByEvse)->toBe([
             1 => true,
             2 => false,
             3 => false,

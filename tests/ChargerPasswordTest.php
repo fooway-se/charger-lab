@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use ChargerEmulator\Controller\StationController;
+use ChargerEmulator\Controller\ChargerInput;
+use ChargerEmulator\Controller\StationStatePresenter;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\AvailabilityRepository;
@@ -32,17 +34,24 @@ it('persists a charger password without exposing it in station state', function 
     $database = Database::connect($databasePath);
     $chargers = new ChargerRepository($database);
     $charger = $chargers->get($chargerId);
+    $settings = new WorkspaceSettingsRepository($database);
+    $outlets = new OutletSessionRepository($database);
     $controller = new StationController(
         $chargers,
         new ExchangeRepository($database),
-        new WorkspaceSettingsRepository($database),
         new OcppCommandRepository($database),
+        $outlets,
+        new ChargerInput($chargers, $settings),
+    );
+    $state = (new StationStatePresenter(
+        $chargers,
+        new ExchangeRepository($database),
+        new WorkspaceSettingsRepository($database),
         new OutletSessionRepository($database),
         new AvailabilityRepository($database),
         new ResetRepository($database, new OutletSessionRepository($database)),
-    );
-    $stateResponse = $controller->state(new Request('GET', '/api/state', [], [], []));
-    $state = json_decode($stateResponse->body, true, flags: JSON_THROW_ON_ERROR);
+    ))->build();
+    $stateBody = json_encode($state, JSON_THROW_ON_ERROR);
     $saveResponse = $controller->save(new Request('POST', '/api/charger', [], [], [
         'charger_id' => $chargerId,
         'station_identity' => 'PasswordStation',
@@ -61,7 +70,7 @@ it('persists a charger password without exposing it in station state', function 
 
     expect($charger['csms_password'] ?? null)->toBe('station-secret-123')
         ->and($state['chargers'][0]['has_password'] ?? null)->toBeTrue()
-        ->and($stateResponse->body)->not->toContain('station-secret-123')
+        ->and($stateBody)->not->toContain('station-secret-123')
         ->and($saveResult['charger']['has_password'] ?? null)->toBeTrue()
         ->and($saveResponse->body)->not->toContain('station-secret-123')
         ->and($savedCharger['csms_password'] ?? null)->toBe('station-secret-123')
@@ -82,14 +91,13 @@ it('requires at least 16 password characters for TLS WebSocket connections', fun
     $database = Database::connect(':memory:');
     $chargers = new ChargerRepository($database);
     $chargerId = $chargers->createDefault();
+    $settings = new WorkspaceSettingsRepository($database);
     $controller = new StationController(
         $chargers,
         new ExchangeRepository($database),
-        new WorkspaceSettingsRepository($database),
         new OcppCommandRepository($database),
         new OutletSessionRepository($database),
-        new AvailabilityRepository($database),
-        new ResetRepository($database, new OutletSessionRepository($database)),
+        new ChargerInput($chargers, $settings),
     );
 
     $response = $controller->save(new Request('POST', '/api/charger', [], [], [

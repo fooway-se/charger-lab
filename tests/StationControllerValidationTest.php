@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use ChargerEmulator\Controller\StationController;
+use ChargerEmulator\Controller\ChargerInput;
 use ChargerEmulator\Controller\OutletActionController;
 use ChargerEmulator\Controller\OcppActionController;
+use ChargerEmulator\Controller\StationStatePresenter;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\AvailabilityRepository;
@@ -26,15 +28,14 @@ it('validates station inputs and gates early boot retries', function (): void {
 
     $chargers = new ChargerRepository($database);
     $outletSessions = new OutletSessionRepository($database);
+    $settings = new WorkspaceSettingsRepository($database);
 
     $controller = new StationController(
         $chargers,
         new ExchangeRepository($database),
-        new WorkspaceSettingsRepository($database),
         new OcppCommandRepository($database),
         $outletSessions,
-        new AvailabilityRepository($database),
-        new ResetRepository($database, $outletSessions),
+        new ChargerInput($chargers, $settings),
     );
 
     $response = $controller->save(new Request('POST', '/api/charger', [], [], [
@@ -134,18 +135,14 @@ it('exposes CSMS availability changes to the test bench state', function (): voi
         'evse' => ['id' => 1],
         'operationalStatus' => 'Inoperative',
     ]);
-    $controller = new StationController(
+    $state = (new StationStatePresenter(
         $chargers,
         new ExchangeRepository($database),
         new WorkspaceSettingsRepository($database),
-        new OcppCommandRepository($database),
         $outlets,
         $availability,
         new ResetRepository($database, $outlets),
-    );
-
-    $response = $controller->state(new Request('GET', '/api/state', [], [], []));
-    $state = json_decode($response->body, true, flags: JSON_THROW_ON_ERROR);
+    ))->build();
     $chargers->setBootStatus($chargerId, 'Accepted');
     $chargers->setConnectionStatus($chargerId, 'Connected');
     $outletActions = new OutletActionController(
@@ -187,22 +184,20 @@ it('shows idle outlets as unavailable and blocks plug-in while reset is schedule
     expect($resets->request($chargerId, ['type' => 'OnIdle']))->toBe('Scheduled');
     $chargers->setBootStatus($chargerId, 'Accepted');
     $chargers->setConnectionStatus($chargerId, 'Connected');
-    $controller = new StationController(
+    $availability = new AvailabilityRepository($database);
+    $state = (new StationStatePresenter(
         $chargers,
         new ExchangeRepository($database),
         new WorkspaceSettingsRepository($database),
-        new OcppCommandRepository($database),
         $outlets,
-        new AvailabilityRepository($database),
+        $availability,
         $resets,
-    );
-    $stateResponse = $controller->state(new Request('GET', '/api/state', [], [], []));
-    $state = json_decode($stateResponse->body, true, flags: JSON_THROW_ON_ERROR);
+    ))->build();
     $outletActions = new OutletActionController(
         $chargers,
         new OcppCommandRepository($database),
         $outlets,
-        new AvailabilityRepository($database),
+        $availability,
         $resets,
         new WorkspaceSettingsRepository($database),
     );
