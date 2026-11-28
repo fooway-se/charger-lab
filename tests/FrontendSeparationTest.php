@@ -137,7 +137,7 @@ it('loads versioned frontend assets and gives active charging a visible badge', 
 
     expect(!is_string($html))->toBeFalse()
         ->and($html)->toContain('<script src="/app.js?v=5" defer></script>')
-        ->toContain('<link rel="stylesheet" href="/style.css?v=4">')
+        ->toContain('<link rel="stylesheet" href="/style.css?v=5">')
         ->and($chargingIndicatorStyles)->toContain('min-height: 18px')
         ->toContain('padding: 3px 7px')
         ->toContain('background: #e5f5eb')
@@ -223,15 +223,15 @@ it('styles OCPP message payloads like a dark terminal', function (): void {
     $styles = file_get_contents(__DIR__ . '/../public/style.css');
 
     expect(!is_string($styles))->toBeFalse()
-        ->and(preg_match('/\.log-entry\s+pre\s*\{[^}]*background:\s*#171d21[^}]*color:\s*#f3f6f4/s', $styles))->toBe(1);
+        ->and(preg_match('/\.log-entry\s+pre\s*\{[^}]*background:\s*#192722[^}]*color:\s*#e7f0e9/s', $styles))->toBe(1);
 });
 
 it('makes message direction labels easy to distinguish at a glance', function (): void {
     $styles = file_get_contents(__DIR__ . '/../public/style.css');
 
     expect(!is_string($styles))->toBeFalse()
-        ->and(preg_match('/\.tag-out\s*\{[^}]*color:\s*#fff[^}]*background:\s*#1769aa/s', $styles))->toBe(1)
-        ->and(preg_match('/\.tag-in\s*\{[^}]*color:\s*#fff[^}]*background:\s*#087a56/s', $styles))->toBe(1);
+        ->and(preg_match('/\.tag-out\s*\{[^}]*color:\s*#fff[^}]*background:\s*#266b9e/s', $styles))->toBe(1)
+        ->and(preg_match('/\.tag-in\s*\{[^}]*color:\s*#fff[^}]*background:\s*#167250/s', $styles))->toBe(1);
 });
 
 it('disables vehicle plug-in actions for inoperative outlets', function (): void {
@@ -244,5 +244,5 @@ it('disables vehicle plug-in actions for inoperative outlets', function (): void
         ->toContain("availabilityScheduled\n            ? 'CHANGE SCHEDULED'")
         ->toContain('SUSPENDED BY ${outlet.suspended_by}')
         ->toContain("button.dataset.action === 'cold-boot'")
-        ->and(preg_match('/\.outlet-status-unavailable\s*\{[^}]*background:\s*#fde8e8[^}]*color:\s*#9a3434/s', $styles))->toBe(1);
+        ->and(preg_match('/\.outlet-status-unavailable\s*\{[^}]*background:\s*#fde8e8[^}]*color:\s*#832d2d/s', $styles))->toBe(1);
 });
