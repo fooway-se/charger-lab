@@ -66,3 +66,47 @@ it('ends an outlet transaction and queues its final event while the station is o
         ->and($queuedEvent['payload']['triggerReason'])->toBe('EVDisconnected')
         ->and($reportedStatuses)->toBe([[$chargerId, 1, 1, 'Available']]);
 });
+
+it('starts an offline plug-in transaction in the outlet transaction manager', function (): void {
+    $database = Database::connect(':memory:');
+    $chargers = new ChargerRepository($database);
+    $chargerId = $chargers->createDefault();
+    $outlets = new OutletSessionRepository($database);
+    $outlets->initialize($chargerId, (new OutletMap(1, 'independent'))->outlets());
+    $deviceModelSettings = new DeviceModelSettingsRepository($database);
+    $outbox = new TransactionEventOutboxRepository($database);
+    $clientFactory = static fn (int $_): OcppClient => throw new RuntimeException('The offline transaction must not send a WebSocket request.');
+    $transactionEvents = new TransactionEventDelivery(
+        $outbox,
+        $outlets,
+        $deviceModelSettings,
+        $clientFactory,
+        new OfflineStatusRepository($database),
+    );
+    $meterValues = new MeterValueReporter($outlets, $deviceModelSettings, $transactionEvents, $clientFactory);
+    $reportedStatuses = [];
+    $transactions = new OutletTransactionManager(
+        $chargers,
+        $outlets,
+        new AvailabilityRepository($database),
+        new ResetRepository($database, $outlets),
+        $deviceModelSettings,
+        $transactionEvents,
+        $meterValues,
+        static fn (int $_): bool => false,
+        static fn (int $_): bool => false,
+        static function (int $charger, int $evse, int $connector, string $status) use (&$reportedStatuses): void {
+            $reportedStatuses[] = [$charger, $evse, $connector, $status];
+        },
+    );
+
+    $result = $transactions->plugIn($chargerId, ['evseId' => 1, 'connectorId' => 1]);
+
+    $session = $outlets->find($chargerId, 1, 1);
+    $queuedEvent = $outbox->nextPending($chargerId);
+    expect($result['status'])->toBe('PluggedIn')
+        ->and($session['connector_status'])->toBe('Occupied')
+        ->and($session['transaction_id'])->toBe($result['transactionId'])
+        ->and($queuedEvent['payload']['eventType'])->toBe('Started')
+        ->and($reportedStatuses)->toBe([[$chargerId, 1, 1, 'Occupied']]);
+});
