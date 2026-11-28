@@ -8,6 +8,7 @@ declare(strict_types=1);
 use ChargerEmulator\Controller\StationController;
 use ChargerEmulator\Controller\OutletActionController;
 use ChargerEmulator\Controller\OcppActionController;
+use ChargerEmulator\Controller\BulkChargerImportController;
 use ChargerEmulator\Controller\ChargerInput;
 use ChargerEmulator\Controller\CsmsConnectionController;
 use ChargerEmulator\Controller\StationStatePresenter;
@@ -49,6 +50,7 @@ try {
         $outletSessions,
         $chargerInput,
     );
+    $chargerImportController = new BulkChargerImportController($chargers, $chargerInput);
     $statePresenter = new StationStatePresenter(
         $chargers,
         $logs,
@@ -81,6 +83,8 @@ try {
     $router->add('POST', '/api/settings/tls', [$settingsController, 'saveTlsSettings']);
     $router->add('POST', '/api/connection/test', [$connectionController, 'testConnection']);
     $router->add('POST', '/api/charger/create', [$controller, 'create']);
+    $router->add('POST', '/api/charger/import/preview', [$chargerImportController, 'preview']);
+    $router->add('POST', '/api/charger/import', [$chargerImportController, 'import']);
     $router->add('POST', '/api/charger', [$controller, 'save']);
     $router->add('POST', '/api/charger/delete', [$controller, 'delete']);
     $router->add('POST', '/api/boot', static fn (Request $request): Response => $ocppActions->execute($request, 'BootNotification'));

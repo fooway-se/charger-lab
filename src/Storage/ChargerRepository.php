@@ -78,6 +78,31 @@ final class ChargerRepository
         return (int) $this->database->lastInsertId();
     }
 
+    /** Creates a charger fleet as one all-or-nothing database operation. */
+    public function createMany(array $chargers): array
+    {
+        if ($chargers === []) {
+            return [];
+        }
+
+        $this->database->beginTransaction();
+        try {
+            $ids = [];
+            foreach ($chargers as $charger) {
+                $ids[] = $this->create($charger);
+            }
+            $this->database->commit();
+
+            return $ids;
+        } catch (\Throwable $exception) {
+            if ($this->database->inTransaction()) {
+                $this->database->rollBack();
+            }
+
+            throw $exception;
+        }
+    }
+
     public function createDefault(): int
     {
         $all = $this->database->query('SELECT station_identity FROM charger')->fetchAll(PDO::FETCH_COLUMN);

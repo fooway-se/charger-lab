@@ -112,6 +112,142 @@ final class ChargerInput
         return trim($input[$key]);
     }
 
+    /**
+     * Validates a CSV fleet import and returns persistable rows plus a safe preview.
+     * Passwords are kept only in the persistable rows and never included in preview data or errors.
+     */
+    public function validatedChargerImport(array $input): array
+    {
+        $errors = [];
+        $csv = $input['csv'] ?? null;
+        if (!is_string($csv) || trim($csv) === '') {
+            return ['chargers' => [], 'rows' => [], 'errors' => ['Paste a CSV with station_identity and password columns.']];
+        }
+        if (strlen($csv) > 5_000_000) {
+            return ['chargers' => [], 'rows' => [], 'errors' => ['CSV must be 5 MB or smaller.']];
+        }
+
+        $defaults = [];
+        foreach (['vendor_name', 'model', 'outlet_topology'] as $key) {
+            try {
+                $defaults[$key] = $this->requiredString($input, $key);
+            } catch (InvalidArgumentException $exception) {
+                $errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is required.';
+            }
+        }
+        try {
+            $defaults['outlet_count'] = $this->integerValue($input, 'outlet_count', 0);
+        } catch (InvalidArgumentException $exception) {
+            $errors[] = 'Outlet count must be a whole number.';
+        }
+
+        if (($defaults['vendor_name'] ?? '') === '' || ($defaults['model'] ?? '') === '') {
+            $errors[] = 'Vendor and model are required.';
+        }
+        $csmsUrl = $this->settings->getCsmsUrl();
+        try {
+            $this->validateCsmsUrl($csmsUrl);
+        } catch (InvalidArgumentException $exception) {
+            $errors[] = 'Set a valid workspace CSMS WebSocket URL before importing chargers.';
+        }
+        try {
+            new OutletMap($defaults['outlet_count'] ?? 0, $defaults['outlet_topology'] ?? '');
+        } catch (InvalidArgumentException $exception) {
+            $errors[] = $exception->getMessage();
+        }
+
+        $stream = fopen('php://temp', 'w+b');
+        if ($stream === false) {
+            return ['chargers' => [], 'rows' => [], 'errors' => ['Unable to read the CSV data.']];
+        }
+        fwrite($stream, $csv);
+        rewind($stream);
+        $header = fgetcsv($stream, separator: ',', enclosure: '"', escape: '');
+        if (!is_array($header)) {
+            fclose($stream);
+
+            return ['chargers' => [], 'rows' => [], 'errors' => ['CSV must start with station_identity,password.']];
+        }
+        $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $header[0]) ?? (string) $header[0];
+        $header = array_map(static fn (mixed $value): string => strtolower(trim((string) $value)), $header);
+        if (!in_array($header, [['station_identity', 'password'], ['station_identity', 'csms_password']], true)) {
+            fclose($stream);
+
+            return ['chargers' => [], 'rows' => [], 'errors' => ['CSV columns must be station_identity,password.']];
+        }
+
+        $chargers = [];
+        $previewRows = [];
+        $identities = [];
+        $line = 1;
+        while (($cells = fgetcsv($stream, separator: ',', enclosure: '"', escape: '')) !== false) {
+            $line++;
+            if ($cells === [null] || (count($cells) === 1 && trim((string) $cells[0]) === '')) {
+                continue;
+            }
+            if (count($cells) !== 2) {
+                $errors[] = "Row {$line}: expected exactly two CSV columns.";
+                continue;
+            }
+
+            $identity = trim((string) ($cells[0] ?? ''));
+            $password = (string) ($cells[1] ?? '');
+            if ($identity === '' || $password === '') {
+                $errors[] = "Row {$line}: station identity and password are required.";
+                continue;
+            }
+            if (strlen($password) > 1024) {
+                $errors[] = "Row {$line}: CSMS password must be 1024 bytes or fewer.";
+                continue;
+            }
+
+            $previewRows[] = ['row' => $line, 'station_identity' => $identity];
+            $rowHasError = false;
+            if (isset($identities[$identity])) {
+                $errors[] = "Row {$line}: station identity is duplicated in this CSV.";
+                $rowHasError = true;
+            } elseif ($this->chargers->identityInUse($identity, 0)) {
+                $errors[] = "Row {$line}: station identity is already configured.";
+                $rowHasError = true;
+            }
+            $identities[$identity] = true;
+
+            if (str_starts_with($csmsUrl, 'wss://') && strlen($password) < 16) {
+                $errors[] = "Row {$line}: Security Profile 2 CSMS passwords must be at least 16 characters.";
+                $rowHasError = true;
+            }
+            if ($rowHasError || $errors !== []) {
+                continue;
+            }
+
+            $chargers[] = [
+                'station_identity' => $identity,
+                'csms_url' => $csmsUrl,
+                'csms_password' => $password,
+                'vendor_name' => $defaults['vendor_name'],
+                'model' => $defaults['model'],
+                'serial_number' => '',
+                'outlet_count' => $defaults['outlet_count'],
+                'outlet_topology' => $defaults['outlet_topology'],
+                'uses_default_csms' => true,
+            ];
+            if (count($previewRows) > 10000) {
+                $errors[] = 'A single import can contain at most 10,000 chargers.';
+                break;
+            }
+        }
+        fclose($stream);
+
+        if ($previewRows === []) {
+            $errors[] = 'CSV must contain at least one charger row.';
+        }
+        if ($errors !== []) {
+            $chargers = [];
+        }
+
+        return ['chargers' => $chargers, 'rows' => $previewRows, 'errors' => $errors];
+    }
+
     public function validateCsmsUrl(string $url): void
     {
         $parts = parse_url($url);
