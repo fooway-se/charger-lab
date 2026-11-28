@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ChargerEmulator\Controller\BulkChargerImportController;
 use ChargerEmulator\Controller\ChargerInput;
+use ChargerEmulator\Controller\StationStatePresenter;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\Database;
@@ -64,6 +65,34 @@ it('imports all valid rows atomically with shared charger defaults and per-stati
         ->and(array_column($rows, 'outlet_count'))->toBe([2, 2])
         ->and(array_column($rows, 'outlet_topology'))->toBe(['independent', 'independent'])
         ->and($response->body)->not->toContain('secret-for-station');
+});
+
+it('imports optional per-charger RFID tokens and leaves blank tokens for the scenario form fallback', function (): void {
+    [, $chargers, $controller] = bulkImportFixture();
+    $csv = "station_identity,password,rfid_token\nStation-A,secret-for-station-a,04A1B2C3D4\nStation-B,secret-for-station-b,\n";
+
+    $previewResponse = $controller->preview(bulkImportRequest($csv));
+    $importResponse = $controller->import(bulkImportRequest($csv));
+    $rows = $chargers->all();
+
+    expect($previewResponse->status)->toBe(200)
+        ->and($previewResponse->body)->not->toContain('04A1B2C3D4')
+        ->and($importResponse->status)->toBe(201)
+        ->and(array_column($rows, 'rfid_token'))->toBe(['04A1B2C3D4', ''])
+        ->and(StationStatePresenter::publicCharger($rows[0])['rfid_token'])->toBe('04A1B2C3D4')
+        ->and($importResponse->body)->not->toContain('secret-for-station');
+});
+
+it('rejects CSV RFID tokens longer than the OCPP idToken limit', function (): void {
+    [, , $controller] = bulkImportFixture();
+    $longToken = str_repeat('R', 37);
+    $response = $controller->preview(bulkImportRequest("station_identity,password,rfid_token\nStation-A,secret-for-station-a,{$longToken}\n"));
+    $body = json_decode($response->body, true, flags: JSON_THROW_ON_ERROR);
+
+    expect($response->status)->toBe(200)
+        ->and($body['valid'])->toBeFalse()
+        ->and($body['errors'])->toContain('Row 2: RFID token must be 36 characters or fewer.')
+        ->and($response->body)->not->toContain('secret-for-station-a');
 });
 
 it('rejects duplicate identities and invalid credentials without partially importing rows', function (): void {

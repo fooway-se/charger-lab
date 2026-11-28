@@ -60,10 +60,12 @@ it('migrates legacy single charger data without loss', function (): void {
         || !in_array('boot_retry_at', $chargerColumns, true)
         || !in_array('next_transaction_sequence', $chargerColumns, true)
         || !in_array('creation_source', $chargerColumns, true)
+        || !in_array('rfid_token', $chargerColumns, true)
         || !in_array('charger_id', $logColumns, true)
         || $legacyCharger['station_identity'] !== 'Legacy'
         || $legacyCharger['boot_status'] !== 'Accepted'
         || ($legacyCharger['creation_source'] ?? null) !== 'manual'
+        || ($legacyCharger['rfid_token'] ?? null) !== ''
         || count($legacyLogs) !== 1
         || (int) $legacyLogs[0]['charger_id'] !== 1)->toBeFalse('The single-charger database should migrate without losing its station or log.');
 

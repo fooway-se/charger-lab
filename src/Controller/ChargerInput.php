@@ -37,11 +37,15 @@ final class ChargerInput
             'outlet_count' => $this->integerValue($input, 'outlet_count', (int) $current['outlet_count']),
             'outlet_topology' => $this->stringValue($input, 'outlet_topology', $current['outlet_topology']),
             'creation_source' => $this->stringValue($input, 'creation_source', $current['creation_source']),
+            'rfid_token' => $this->stringValue($input, 'rfid_token', $current['rfid_token']),
             'uses_default_csms' => $this->booleanValue($input, 'uses_default_csms', (bool) $current['uses_default_csms']),
         ];
 
         if (!in_array($charger['creation_source'], ['manual', 'csv'], true)) {
             throw new InvalidArgumentException('Choose a valid charger view.');
+        }
+        if (strlen($charger['rfid_token']) > 36) {
+            throw new InvalidArgumentException('RFID token must be 36 characters or fewer.');
         }
 
         $charger['csms_url'] = $charger['uses_default_csms']
@@ -175,10 +179,16 @@ final class ChargerInput
         }
         $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $header[0]) ?? (string) $header[0];
         $header = array_map(static fn (mixed $value): string => strtolower(trim((string) $value)), $header);
-        if (!in_array($header, [['station_identity', 'password'], ['station_identity', 'csms_password']], true)) {
+        $allowedHeaders = [
+            ['station_identity', 'password'],
+            ['station_identity', 'csms_password'],
+            ['station_identity', 'password', 'rfid_token'],
+            ['station_identity', 'csms_password', 'rfid_token'],
+        ];
+        if (!in_array($header, $allowedHeaders, true)) {
             fclose($stream);
 
-            return ['chargers' => [], 'rows' => [], 'errors' => ['CSV columns must be station_identity,password.']];
+            return ['chargers' => [], 'rows' => [], 'errors' => ['CSV columns must be station_identity,password and optional rfid_token.']];
         }
 
         $chargers = [];
@@ -190,19 +200,24 @@ final class ChargerInput
             if ($cells === [null] || (count($cells) === 1 && trim((string) $cells[0]) === '')) {
                 continue;
             }
-            if (count($cells) !== 2) {
-                $errors[] = "Row {$line}: expected exactly two CSV columns.";
+            if (count($cells) !== count($header)) {
+                $errors[] = "Row {$line}: expected exactly " . count($header) . ' CSV columns.';
                 continue;
             }
 
             $identity = trim((string) ($cells[0] ?? ''));
             $password = (string) ($cells[1] ?? '');
+            $rfidToken = trim((string) ($cells[2] ?? ''));
             if ($identity === '' || $password === '') {
                 $errors[] = "Row {$line}: station identity and password are required.";
                 continue;
             }
             if (strlen($password) > 1024) {
                 $errors[] = "Row {$line}: CSMS password must be 1024 bytes or fewer.";
+                continue;
+            }
+            if (strlen($rfidToken) > 36) {
+                $errors[] = "Row {$line}: RFID token must be 36 characters or fewer.";
                 continue;
             }
 
@@ -235,6 +250,7 @@ final class ChargerInput
                 'outlet_count' => $defaults['outlet_count'],
                 'outlet_topology' => $defaults['outlet_topology'],
                 'creation_source' => 'csv',
+                'rfid_token' => $rfidToken,
                 'uses_default_csms' => true,
             ];
             if (count($previewRows) > 10000) {
