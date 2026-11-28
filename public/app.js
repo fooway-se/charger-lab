@@ -211,7 +211,7 @@ async function runChargerScenario(run, charger, index) {
             return;
         }
 
-        const token = `${run.rfidPrefix}-${run.id}-${String(index + 1).padStart(4, '0')}`;
+        const token = charger.rfid_token || `${run.rfidPrefix}-${run.id}-${String(index + 1).padStart(4, '0')}`;
         const authorization = await queueLoadTestCommand(run, '/api/authorize', { charger_id: charger.id, outlet_number: 1, rfid_token: token });
         if (authorization.cancelled) {
             result.status = 'Stopping';
