@@ -34,6 +34,24 @@ The outlet layout supports 1–16 outlets:
 
 ![Charger Lab setup screen showing station identity, CSMS endpoint, password, and outlet configuration](docs/images/charger-lab-setup.png)
 
+## Import a fleet and run a load test
+
+In **Setup**, import a CSV to create many charger profiles at once. Each row needs a station identity and its matching CSMS password. You can include an optional `rfid_token` column for a charger-specific RFID:
+
+```csv
+station_identity,password,rfid_token
+charger-001,allmeter-password-001,04A1B2C3D4
+charger-002,allmeter-password-002
+```
+
+The RFID column may be left blank or omitted for a row. The scenario then generates a unique RFID using its fallback prefix. Tokens may contain up to 36 characters. The older two-column `station_identity,password` format is also accepted. CSV import supports up to 10,000 charger rows; vendor, model, and outlet layout are shared defaults for the import.
+
+Preview the CSV before importing. The preview lists station identities but does not display passwords or RFID values. Passwords are saved with each charger profile in the local SQLite database. Imported profiles appear in the **Load test** view; manually added profiles remain in **Test bench**.
+
+The built-in **RFID charging cycle** scenario runs on the selected number of CSV-created chargers, starting in import order. Set the connection ramp rate, charge duration, number of cycles per charger, and fallback RFID prefix. Each charger connects and boots once, then repeats plug-in, authorization, charging, and unplugging for the configured number of cycles. A supplied CSV RFID is reused for that charger's cycles; otherwise Charger Lab generates a unique token from the fallback prefix. The cycle count defaults to 1 and can be set from 1 to 1,000.
+
+Keep the browser tab open while the scenario runs. The station worker owns the live CSMS sessions, and the browser sequences the scenario actions, shows progress, and can stop the run and unplug active vehicles. Chargers remain connected after their cycles finish.
+
 ## Connect to another CSMS
 
 The app and station worker run in containers. If your CSMS runs in a separate Compose project, attach both Charger Lab containers to its Docker network with the optional overlay:
