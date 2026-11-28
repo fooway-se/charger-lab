@@ -61,8 +61,10 @@ final class OcppActionController
     public function execute(Request $request, string $action): Response
     {
         $outlet = null;
+        $asynchronous = false;
         try {
             $input = $request->body();
+            $asynchronous = $this->chargerInput->booleanValue($input, 'async', false);
             $id = $this->chargerInput->chargerId($input);
             $charger = $this->chargerInput->validatedCharger($id, $input);
             $current = $this->chargers->get($id);
@@ -137,6 +139,9 @@ final class OcppActionController
         }
 
         $commandId = $this->commands->enqueue($id, $action, $payload);
+        if ($asynchronous) {
+            return Response::json(202, ['command_id' => $commandId]);
+        }
         $command = $this->commands->waitForCompletion($commandId);
         if ($command === null || in_array($command['status'], ['pending', 'processing'], true)) {
             return Response::json(504, ['error' => 'The station session worker did not respond in time.']);

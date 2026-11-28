@@ -33,8 +33,10 @@ final class OutletActionController
 
     public function execute(Request $request, string $action): Response
     {
+        $asynchronous = false;
         try {
             $input = $request->body();
+            $asynchronous = $this->chargerInput->booleanValue($input, 'async', false);
             $id = $this->chargerInput->chargerId($input);
             $charger = $this->chargers->get($id);
             if ($charger === null) {
@@ -101,6 +103,9 @@ final class OutletActionController
             'connectorId' => $outlet['connector_id'],
             ...($action === 'SetChargingState' ? ['chargingState' => $chargingState] : []),
         ]);
+        if ($asynchronous) {
+            return Response::json(202, ['command_id' => $commandId]);
+        }
         $command = $this->commands->waitForCompletion($commandId);
         if ($command === null || in_array($command['status'], ['pending', 'processing'], true)) {
             return Response::json(504, ['error' => 'The station session worker did not respond in time.']);

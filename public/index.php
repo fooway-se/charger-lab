@@ -11,6 +11,7 @@ use ChargerEmulator\Controller\OcppActionController;
 use ChargerEmulator\Controller\BulkChargerImportController;
 use ChargerEmulator\Controller\ChargerInput;
 use ChargerEmulator\Controller\CsmsConnectionController;
+use ChargerEmulator\Controller\OcppCommandStatusController;
 use ChargerEmulator\Controller\StationStatePresenter;
 use ChargerEmulator\Controller\WorkspaceSettingsController;
 use ChargerEmulator\Http\Request;
@@ -40,6 +41,7 @@ try {
     $logs = new ExchangeRepository($database);
     $settings = new WorkspaceSettingsRepository($database);
     $commands = new OcppCommandRepository($database);
+    $commandStatus = new OcppCommandStatusController($commands);
     $availability = new AvailabilityRepository($database);
     $resets = new ResetRepository($database, $outletSessions);
     $chargerInput = new ChargerInput($chargers, $settings);
@@ -87,6 +89,8 @@ try {
     $router->add('POST', '/api/charger/import', [$chargerImportController, 'import']);
     $router->add('POST', '/api/charger', [$controller, 'save']);
     $router->add('POST', '/api/charger/delete', [$controller, 'delete']);
+    $router->add('GET', '/api/command/status', [$commandStatus, 'get']);
+    $router->add('POST', '/api/command/cancel', [$commandStatus, 'cancel']);
     $router->add('POST', '/api/boot', static fn (Request $request): Response => $ocppActions->execute($request, 'BootNotification'));
     $router->add('POST', '/api/authorize', static fn (Request $request): Response => $ocppActions->execute($request, 'Authorize'));
     $router->add('POST', '/api/outlet/plug-in', static fn (Request $request): Response => $outletActions->execute($request, 'PlugIn'));

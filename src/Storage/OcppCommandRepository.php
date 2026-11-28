@@ -106,6 +106,18 @@ final class OcppCommandRepository
         $statement->execute(['error' => $error, 'completed_at' => gmdate(DATE_ATOM), 'id' => $id]);
     }
 
+    public function cancelPending(int $id): bool
+    {
+        $statement = $this->database->prepare(<<<'SQL'
+            UPDATE ocpp_command
+            SET status = 'failed', error = 'Command cancelled by user.', completed_at = :completed_at
+            WHERE id = :id AND status = 'pending'
+            SQL);
+        $statement->execute(['completed_at' => gmdate(DATE_ATOM), 'id' => $id]);
+
+        return $statement->rowCount() === 1;
+    }
+
     public function recoverInterrupted(): void
     {
         $this->database->exec(<<<'SQL'

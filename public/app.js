@@ -13,7 +13,13 @@ const chargerImportCsv = document.querySelector('#charger-import-csv');
 const chargerImportPreview = document.querySelector('#charger-import-preview');
 const chargerImportPreviewButton = document.querySelector('#charger-import-preview-button');
 const chargerImportSubmit = document.querySelector('#charger-import-submit');
+const loadTestForm = document.querySelector('#load-test-form');
+const loadTestSummary = document.querySelector('#load-test-summary');
+const loadTestResults = document.querySelector('#load-test-results');
+const loadTestStart = document.querySelector('#load-test-start');
+const loadTestStop = document.querySelector('#load-test-stop');
 let chargerImportPreviewSignature = null;
+let activeLoadTest = null;
 
 function formValues(form) {
     return Object.fromEntries(new FormData(form).entries());
@@ -90,6 +96,236 @@ function renderChargerImportPreview(result) {
 
     chargerImportPreviewSignature = currentChargerImportSignature();
     chargerImportSubmit.disabled = result.valid !== true;
+}
+
+function renderLoadTestRun(run) {
+    const state = run.finished
+        ? (run.cancelRequested ? 'Stopped' : 'Complete')
+        : (run.cancelRequested ? 'Stopping and unplugging active vehicles' : 'Running');
+    loadTestSummary.hidden = false;
+    loadTestSummary.textContent = `${state} · ${run.started}/${run.results.length} started · ${run.connected} connected · ${run.authorized} RFID authorizations · ${run.completed} completed · ${run.failed} failed`;
+    loadTestResults.hidden = false;
+    loadTestResults.replaceChildren();
+    for (const result of run.results) {
+        const item = document.createElement('li');
+        item.dataset.status = result.status;
+        item.textContent = `${result.station_identity} · ${result.status}${result.error ? ` — ${result.error}` : ''}`;
+        loadTestResults.append(item);
+    }
+}
+
+function waitForLoadTest(run, milliseconds) {
+    if (run.cancelRequested || milliseconds <= 0) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve) => {
+        let timer = null;
+        const finish = () => {
+            if (timer !== null) {
+                clearTimeout(timer);
+            }
+            run.waiters.delete(finish);
+            resolve();
+        };
+        run.waiters.add(finish);
+        timer = setTimeout(finish, milliseconds);
+    });
+}
+
+async function queueLoadTestCommand(run, path, payload) {
+    const queued = await api(path, {
+        method: 'POST',
+        body: JSON.stringify({ ...payload, async: true }),
+    });
+
+    while (true) {
+        const command = await api(`/api/command/status?command_id=${encodeURIComponent(queued.command_id)}`);
+        if (command.status === 'completed') {
+            return command;
+        }
+        if (command.status === 'failed') {
+            if (run.cancelRequested && command.error === 'Command cancelled by user.') {
+                return { cancelled: true };
+            }
+            throw new Error(command.error || 'The station worker could not complete the action.');
+        }
+        if (run.cancelRequested && command.status === 'pending') {
+            try {
+                await api('/api/command/cancel', {
+                    method: 'POST',
+                    body: JSON.stringify({ command_id: queued.command_id }),
+                });
+                return { cancelled: true };
+            } catch {
+                // The worker may have claimed the command between the status read and cancellation.
+            }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+}
+
+async function runChargerScenario(run, charger, index) {
+    const result = run.results[index];
+    await waitForLoadTest(run, index * run.rampIntervalMs);
+    if (run.cancelRequested) {
+        result.status = 'Cancelled';
+        renderLoadTestRun(run);
+        return;
+    }
+
+    let pluggedIn = false;
+    let failure = null;
+    run.started++;
+    result.status = 'Connecting';
+    renderLoadTestRun(run);
+    try {
+        const boot = await queueLoadTestCommand(run, '/api/boot', { charger_id: charger.id });
+        if (boot.cancelled || run.cancelRequested) {
+            result.status = 'Cancelled';
+            return;
+        }
+        if (boot.result?.status !== 'Accepted') {
+            throw new Error(`BootNotification ${boot.result?.status || 'did not complete'}.`);
+        }
+        run.connected++;
+        result.status = 'Connected';
+        renderLoadTestRun(run);
+        if (run.cancelRequested) {
+            result.status = 'Cancelled';
+            return;
+        }
+
+        const plugIn = await queueLoadTestCommand(run, '/api/outlet/plug-in', { charger_id: charger.id, outlet_number: 1 });
+        if (plugIn.cancelled) {
+            result.status = 'Cancelled';
+            return;
+        }
+        pluggedIn = true;
+        result.status = 'Vehicle plugged in';
+        renderLoadTestRun(run);
+        if (run.cancelRequested) {
+            return;
+        }
+
+        const token = `${run.rfidPrefix}-${run.id}-${String(index + 1).padStart(4, '0')}`;
+        const authorization = await queueLoadTestCommand(run, '/api/authorize', { charger_id: charger.id, outlet_number: 1, rfid_token: token });
+        if (authorization.cancelled) {
+            result.status = 'Stopping';
+            return;
+        }
+        if (authorization.result?.idTokenInfo?.status !== 'Accepted') {
+            throw new Error(`RFID was ${authorization.result?.idTokenInfo?.status || 'not accepted'}.`);
+        }
+        run.authorized++;
+        result.status = 'Charging';
+        renderLoadTestRun(run);
+        await waitForLoadTest(run, run.chargeDurationMs);
+        result.status = 'Stopping';
+        renderLoadTestRun(run);
+        await queueLoadTestCommand(run, '/api/outlet/unplug', { charger_id: charger.id, outlet_number: 1 });
+        pluggedIn = false;
+        if (run.cancelRequested) {
+            result.status = 'Cancelled';
+        } else {
+            run.completed++;
+            result.status = 'Completed';
+        }
+    } catch (error) {
+        failure = error;
+    } finally {
+        if (pluggedIn) {
+            try {
+                await queueLoadTestCommand(run, '/api/outlet/unplug', { charger_id: charger.id, outlet_number: 1 });
+            } catch (cleanupError) {
+                failure = new Error(`${failure ? `${failure.message}; ` : ''}Could not unplug vehicle: ${cleanupError.message}`);
+            }
+        }
+        if (failure !== null) {
+            run.failed++;
+            result.status = 'Failed';
+            result.error = failure.message;
+        } else if (run.cancelRequested && result.status !== 'Completed') {
+            result.status = 'Cancelled';
+        }
+        renderLoadTestRun(run);
+    }
+}
+
+function setLoadTestControlsRunning(running) {
+    for (const field of loadTestForm.querySelectorAll('input')) {
+        field.disabled = running;
+    }
+    loadTestStart.disabled = running;
+    loadTestStop.disabled = !running;
+}
+
+async function startLoadTest() {
+    if (!loadTestForm.reportValidity() || activeLoadTest !== null) {
+        return;
+    }
+
+    const chargerCount = Number(loadTestForm.elements.namedItem('charger_count').value);
+    const chargersPerSecond = Number(loadTestForm.elements.namedItem('chargers_per_second').value);
+    const chargeDuration = Number(loadTestForm.elements.namedItem('charge_duration_seconds').value);
+    const rfidPrefix = loadTestForm.elements.namedItem('rfid_prefix').value.trim();
+    if (!Number.isInteger(chargerCount) || chargerCount < 1
+        || !Number.isFinite(chargersPerSecond) || chargersPerSecond < 0.1 || chargersPerSecond > 20
+        || !Number.isInteger(chargeDuration) || chargeDuration < 1 || chargeDuration > 3600
+        || !/^[A-Za-z0-9._-]{1,8}$/.test(rfidPrefix)) {
+        showNotice('Check the charger count, ramp rate, charge duration, and RFID prefix.', true);
+        return;
+    }
+
+    setLoadTestControlsRunning(true);
+    loadTestStop.disabled = true;
+    loadTestSummary.hidden = true;
+    loadTestResults.hidden = true;
+    try {
+        const state = await api('/api/state');
+        if (chargerCount > state.chargers.length) {
+            throw new Error(`Only ${state.chargers.length} charger profiles are configured.`);
+        }
+        const chargers = state.chargers.slice(0, chargerCount);
+        const busyCharger = chargers.find((charger) => charger.outlets[0]?.connector_status !== 'Available');
+        if (busyCharger) {
+            throw new Error(`${busyCharger.station_identity} outlet 1 is not available. End its existing session before starting the scenario.`);
+        }
+
+        const run = {
+            id: Date.now().toString(36).toUpperCase(),
+            rfidPrefix,
+            rampIntervalMs: 1000 / chargersPerSecond,
+            chargeDurationMs: chargeDuration * 1000,
+            results: chargers.map((charger) => ({ station_identity: charger.station_identity, status: 'Waiting', error: '' })),
+            started: 0,
+            connected: 0,
+            authorized: 0,
+            completed: 0,
+            failed: 0,
+            cancelRequested: false,
+            finished: false,
+            waiters: new Set(),
+        };
+        activeLoadTest = run;
+        loadTestStop.disabled = false;
+        renderLoadTestRun(run);
+        await Promise.all(chargers.map((charger, index) => runChargerScenario(run, charger, index)));
+        run.finished = true;
+        loadTestStop.disabled = true;
+        renderLoadTestRun(run);
+        await refreshState(true).catch(() => {});
+        showNotice(run.cancelRequested ? 'Load test stopped. Active vehicles were unplugged.' : 'Load test complete.');
+    } catch (error) {
+        showNotice(error.message, true);
+    } finally {
+        if (activeLoadTest !== null) {
+            activeLoadTest.finished = true;
+            renderLoadTestRun(activeLoadTest);
+        }
+        activeLoadTest = null;
+        setLoadTestControlsRunning(false);
+    }
 }
 
 function setTextContent(element, value) {
@@ -850,6 +1086,30 @@ document.querySelector('#workspace-tls-form').addEventListener('submit', async (
         await postAction('/api/settings/tls', formValues(event.currentTarget));
     } catch (error) {
         showNotice(error.message, true);
+    }
+});
+
+loadTestForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    startLoadTest();
+});
+
+loadTestStop.addEventListener('click', () => {
+    if (activeLoadTest === null || activeLoadTest.finished) {
+        return;
+    }
+    activeLoadTest.cancelRequested = true;
+    loadTestStop.disabled = true;
+    for (const wake of activeLoadTest.waiters) {
+        wake();
+    }
+    renderLoadTestRun(activeLoadTest);
+});
+
+window.addEventListener('beforeunload', (event) => {
+    if (activeLoadTest !== null && !activeLoadTest.finished) {
+        event.preventDefault();
+        event.returnValue = '';
     }
 });
 
