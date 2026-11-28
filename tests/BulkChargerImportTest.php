@@ -69,7 +69,7 @@ it('imports all valid rows atomically with shared charger defaults and per-stati
 
 it('imports optional per-charger RFID tokens and leaves blank tokens for the scenario form fallback', function (): void {
     [, $chargers, $controller] = bulkImportFixture();
-    $csv = "station_identity,password,rfid_token\nStation-A,secret-for-station-a,04A1B2C3D4\nStation-B,secret-for-station-b,\n";
+    $csv = "station_identity,password,rfid_token\nStation-A,secret-for-station-a,04A1B2C3D4\nStation-B,secret-for-station-b\n";
 
     $previewResponse = $controller->preview(bulkImportRequest($csv));
     $importResponse = $controller->import(bulkImportRequest($csv));

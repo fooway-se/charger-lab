@@ -200,8 +200,10 @@ final class ChargerInput
             if ($cells === [null] || (count($cells) === 1 && trim((string) $cells[0]) === '')) {
                 continue;
             }
-            if (count($cells) !== count($header)) {
-                $errors[] = "Row {$line}: expected exactly " . count($header) . ' CSV columns.';
+            $missingOptionalRfid = in_array('rfid_token', $header, true)
+                && count($cells) === count($header) - 1;
+            if (count($cells) !== count($header) && !$missingOptionalRfid) {
+                $errors[] = "Row {$line}: expected " . count($header) . ' CSV columns, with the optional RFID value allowed to be blank or omitted.';
                 continue;
             }
 
