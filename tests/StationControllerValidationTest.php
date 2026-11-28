@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ChargerEmulator\Controller\StationController;
 use ChargerEmulator\Controller\OutletActionController;
+use ChargerEmulator\Controller\OcppActionController;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\AvailabilityRepository;
@@ -87,7 +88,15 @@ it('validates station inputs and gates early boot retries', function (): void {
 
     $chargers->setBootStatus($firstId, 'Pending', gmdate(DATE_ATOM, time() + 60));
 
-    $pendingBootResponse = $controller->boot(new Request('POST', '/api/boot', [], [], [
+    $ocppActions = new OcppActionController(
+        $chargers,
+        new WorkspaceSettingsRepository($database),
+        new OcppCommandRepository($database),
+        $outletSessions,
+        new AvailabilityRepository($database),
+        new ResetRepository($database, $outletSessions),
+    );
+    $pendingBootResponse = $ocppActions->execute(new Request('POST', '/api/boot', [], [], [
         'charger_id' => $firstId,
         'station_identity' => 'DemoCharger',
         'csms_url' => 'ws://localhost:9000/ocpp/DemoCharger',
@@ -96,7 +105,7 @@ it('validates station inputs and gates early boot retries', function (): void {
         'serial_number' => 'DEMO-001',
         'outlet_count' => 1,
         'outlet_topology' => 'independent',
-    ]));
+    ]), 'BootNotification');
 
     $queuedCommands = (int) $database->query("SELECT COUNT(*) FROM ocpp_command WHERE charger_id = {$firstId}")->fetchColumn();
 

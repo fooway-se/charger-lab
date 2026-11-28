@@ -7,6 +7,7 @@ declare(strict_types=1);
  */
 use ChargerEmulator\Controller\StationController;
 use ChargerEmulator\Controller\OutletActionController;
+use ChargerEmulator\Controller\OcppActionController;
 use ChargerEmulator\Http\Request;
 use ChargerEmulator\Http\Response;
 use ChargerEmulator\Http\Router;
@@ -53,6 +54,14 @@ try {
         $resets,
         $settings,
     );
+    $ocppActions = new OcppActionController(
+        $chargers,
+        $settings,
+        $commands,
+        $outletSessions,
+        $availability,
+        $resets,
+    );
     $router = new Router();
     $router->add('GET', '/api/state', [$controller, 'state']);
     $router->add('POST', '/api/settings/csms', [$controller, 'saveWorkspaceSettings']);
@@ -61,8 +70,8 @@ try {
     $router->add('POST', '/api/charger/create', [$controller, 'create']);
     $router->add('POST', '/api/charger', [$controller, 'save']);
     $router->add('POST', '/api/charger/delete', [$controller, 'delete']);
-    $router->add('POST', '/api/boot', [$controller, 'boot']);
-    $router->add('POST', '/api/authorize', [$controller, 'authorize']);
+    $router->add('POST', '/api/boot', static fn (Request $request): Response => $ocppActions->execute($request, 'BootNotification'));
+    $router->add('POST', '/api/authorize', static fn (Request $request): Response => $ocppActions->execute($request, 'Authorize'));
     $router->add('POST', '/api/outlet/plug-in', static fn (Request $request): Response => $outletActions->execute($request, 'PlugIn'));
     $router->add('POST', '/api/outlet/unplug', static fn (Request $request): Response => $outletActions->execute($request, 'Unplug'));
     $router->add('POST', '/api/outlet/charging-state', static fn (Request $request): Response => $outletActions->execute($request, 'SetChargingState'));
