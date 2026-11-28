@@ -2,10 +2,13 @@
 
 const chargerList = document.querySelector('#charger-list');
 const chargerTemplate = document.querySelector('#charger-template');
+const csvChargerList = document.querySelector('#csv-charger-list');
+const csvChargerTemplate = document.querySelector('#csv-charger-template');
 const notice = document.querySelector('#notice');
 const screenNavigation = document.querySelector('#screen-navigation');
 const setupScreen = document.querySelector('#setup-screen');
 const testingScreen = document.querySelector('#testing-screen');
+const loadTestScreen = document.querySelector('#load-test-screen');
 const networkTestForm = document.querySelector('#network-test-form');
 const networkTestResult = document.querySelector('#network-test-result');
 const chargerImportForm = document.querySelector('#charger-import-form');
@@ -283,10 +286,11 @@ async function startLoadTest() {
     loadTestResults.hidden = true;
     try {
         const state = await api('/api/state');
-        if (chargerCount > state.chargers.length) {
-            throw new Error(`Only ${state.chargers.length} charger profiles are configured.`);
+        const csvChargers = state.chargers.filter((charger) => charger.creation_source === 'csv');
+        if (chargerCount > csvChargers.length) {
+            throw new Error(`Only ${csvChargers.length} CSV-created charger profiles are configured.`);
         }
-        const chargers = state.chargers.slice(0, chargerCount);
+        const chargers = csvChargers.slice(0, chargerCount);
         const busyCharger = chargers.find((charger) => charger.outlets[0]?.connector_status !== 'Available');
         if (busyCharger) {
             throw new Error(`${busyCharger.station_identity} outlet 1 is not available. End its existing session before starting the scenario.`);
@@ -665,6 +669,38 @@ function renderCharger(charger, workspace = null, preserveFormInput = false) {
     return workspace;
 }
 
+function renderCsvCharger(charger, row = null, preserveFormInput = false) {
+    const isNew = row === null;
+    if (isNew) {
+        row = csvChargerTemplate.content.firstElementChild.cloneNode(true);
+    }
+    row.dataset.chargerId = String(charger.id);
+    setTextContent(row.querySelector('[data-role="station-identity"]'), charger.station_identity);
+    setTextContent(
+        row.querySelector('[data-role="device-description"]'),
+        `${charger.vendor_name} · ${charger.model} · ${charger.outlet_count} ${Number(charger.outlet_count) === 1 ? 'outlet' : 'outlets'}`,
+    );
+
+    const connectionStatus = row.querySelector('[data-role="connection-status"]');
+    setTextContent(connectionStatus, charger.connection_status);
+    connectionStatus.dataset.status = charger.connection_status.toLowerCase().replace(/[^a-z]+/g, '-');
+    setTextContent(row.querySelector('[data-role="boot-status"]'), `Boot ${charger.boot_status}`);
+
+    const outletCounts = new Map();
+    for (const outlet of charger.outlets) {
+        outletCounts.set(outlet.connector_status, (outletCounts.get(outlet.connector_status) || 0) + 1);
+    }
+    const outletSummary = Array.from(outletCounts, ([status, count]) => `${count} ${status}`).join(' · ');
+    setTextContent(row.querySelector('[data-role="outlet-summary"]'), outletSummary || 'No outlets');
+
+    const sourceSelect = row.querySelector('[data-role="creation-source"]');
+    if (!preserveFormInput || isNew || document.activeElement !== sourceSelect) {
+        sourceSelect.value = 'csv';
+    }
+
+    return row;
+}
+
 function captureLogScrollPositions() {
     const positions = new Map();
     for (const workspace of chargerList.querySelectorAll('.charger-workspace')) {
@@ -742,18 +778,33 @@ function renderState(state, preserveFormInput = false) {
         invalidateChargerImportPreview();
     }
 
+    const manualChargers = state.chargers.filter((charger) => charger.creation_source !== 'csv');
+    const csvChargers = state.chargers.filter((charger) => charger.creation_source === 'csv');
     const existingWorkspaces = new Map(Array.from(
         chargerList.children,
         (workspace) => [workspace.dataset.chargerId, workspace],
     ));
-    const workspaces = state.chargers.map((charger) => renderCharger(
+    const workspaces = manualChargers.map((charger) => renderCharger(
         charger,
         existingWorkspaces.get(String(charger.id)) || null,
         preserveFormInput,
     ));
     reconcileChildren(chargerList, workspaces);
     restoreLogScrollPositions(logScrollPositions);
-    setTextContent(document.querySelector('#charger-count'), String(state.chargers.length).padStart(2, '0'));
+    const existingCsvRows = new Map(Array.from(
+        csvChargerList.children,
+        (row) => [row.dataset.chargerId, row],
+    ));
+    const csvRows = csvChargers.map((charger) => renderCsvCharger(
+        charger,
+        existingCsvRows.get(String(charger.id)) || null,
+        preserveFormInput,
+    ));
+    reconcileChildren(csvChargerList, csvRows);
+    document.querySelector('#csv-charger-empty').hidden = csvChargers.length > 0;
+    setTextContent(document.querySelector('#csv-charger-count'), String(csvChargers.length).padStart(2, '0'));
+    setTextContent(document.querySelector('#charger-count'), String(manualChargers.length).padStart(2, '0'));
+    setTextContent(document.querySelector('#test-bench-count'), String(manualChargers.length).padStart(2, '0'));
     const chargerSelect = networkTestForm.elements.namedItem('network_test_charger_id');
     const selectedChargerId = chargerSelect.value;
     const existingOptions = new Map(Array.from(chargerSelect.options, (option) => [option.value, option]));
@@ -845,11 +896,21 @@ function restoreFormState(formState) {
 }
 
 function showScreen(screenId) {
-    const selectedScreen = screenId === 'setup-screen' ? setupScreen : testingScreen;
-    const listSlot = selectedScreen.querySelector('.charger-list-slot');
-    listSlot.append(chargerList);
+    const screens = {
+        'setup-screen': setupScreen,
+        'testing-screen': testingScreen,
+        'load-test-screen': loadTestScreen,
+    };
+    const selectedScreen = screens[screenId] || testingScreen;
+    if (selectedScreen !== loadTestScreen) {
+        const listSlot = selectedScreen === setupScreen
+            ? setupScreen.querySelector('.charger-list-slot')
+            : testingScreen.querySelector('.charger-list-slot');
+        listSlot.append(chargerList);
+    }
     setupScreen.hidden = selectedScreen !== setupScreen;
     testingScreen.hidden = selectedScreen !== testingScreen;
+    loadTestScreen.hidden = selectedScreen !== loadTestScreen;
     document.body.dataset.activeScreen = selectedScreen.id;
     for (const button of screenNavigation.querySelectorAll('[data-screen-target]')) {
         button.setAttribute('aria-pressed', String(button.dataset.screenTarget === selectedScreen.id));
@@ -959,12 +1020,38 @@ networkTestForm.addEventListener('submit', async (event) => {
 });
 
 chargerList.addEventListener('change', (event) => {
+    if (event.target.name === 'creation_source') {
+        return;
+    }
     if (event.target.name !== 'uses_default_csms') {
         return;
     }
 
     event.target.form.elements.namedItem('csms_url').disabled = event.target.checked;
 });
+
+async function changeCsvChargerView(event) {
+    const sourceSelect = event.target.closest('[data-role="creation-source"]');
+    if (!sourceSelect) {
+        return;
+    }
+
+    const row = sourceSelect.closest('[data-charger-id]');
+    sourceSelect.disabled = true;
+    try {
+        await postAction('/api/charger', {
+            charger_id: Number(row.dataset.chargerId),
+            creation_source: sourceSelect.value,
+        });
+    } catch (error) {
+        await refreshState().catch(() => {});
+        showNotice(error.message, true);
+    } finally {
+        sourceSelect.disabled = false;
+    }
+}
+
+csvChargerList.addEventListener('change', changeCsvChargerView);
 
 chargerList.addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-action], button.remove-charger');

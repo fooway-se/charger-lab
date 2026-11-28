@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#153b31">
     <title>Charger Lab · OCPP 2.0.1</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-17 0 108 108'%3E%3Cdefs%3E%3ClinearGradient id='fav-body' x1='0' y1='0' x2='1' y2='0.18'%3E%3Cstop offset='0' stop-color='%23fff'/%3E%3Cstop offset='1' stop-color='%23e9eeeb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='17' y='99' width='40' height='8' rx='2' fill='%23c4ceca'/%3E%3Cpath d='M13.5 38.5h47a4 4 0 0 1 4 4V88a7 7 0 0 1-7 7h-41a7 7 0 0 1-7-7V42.5a4 4 0 0 1 4-4z' fill='url(%23fav-body)' stroke='%23cfd8d2'/%3E%3Ccircle cx='37' cy='50' r='4.5' fill='%236ee4a2' opacity='.3'/%3E%3Ccircle cx='37' cy='50' r='2' fill='%2351bd88'/%3E%3Crect x='23' y='61' width='11' height='15' rx='3' fill='%23293c3a' stroke='%23788884' stroke-width='2'/%3E%3Crect x='40' y='61' width='11' height='15' rx='3' fill='%23293c3a' stroke='%23788884' stroke-width='2'/%3E%3Cpath d='M22 7h30a7 7 0 0 1 7 7v24a4 4 0 0 1-4 4H19a4 4 0 0 1-4-4V14a7 7 0 0 1 7-7z' fill='%23263b3b'/%3E%3Crect x='19' y='11' width='36' height='28' rx='3' fill='%23173a36'/%3E%3Cpath d='M39.5 13 31 24h5.5l-2 8 9-11.5H38z' fill='%239bebbd'/%3E%3Crect x='26' y='34' width='22' height='2' rx='1' fill='%235d937a'/%3E%3C/svg%3E">
-    <link rel="stylesheet" href="/style.css?v=7">
-    <script src="/app.js?v=7" defer></script>
+    <link rel="stylesheet" href="/style.css?v=8">
+    <script src="/app.js?v=8" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -43,6 +43,7 @@
     <div id="notice" class="notice" role="status" hidden></div>
     <nav id="screen-navigation" class="screen-navigation" aria-label="Workspace screens">
         <button type="button" data-screen-target="testing-screen" aria-pressed="true">Test bench</button>
+        <button type="button" data-screen-target="load-test-screen" aria-pressed="false">Load test</button>
         <button type="button" data-screen-target="setup-screen" aria-pressed="false">Setup</button>
     </nav>
     <section id="setup-screen" class="screen-panel" hidden>
@@ -83,13 +84,19 @@
             <div id="charger-import-preview" class="charger-import-preview" role="status" aria-live="polite" hidden></div>
         </section>
         <section class="station-column">
-            <div class="section-heading"><div><span class="section-kicker">CONFIGURATION</span><h2>Charger setup <span id="charger-count" class="count-pill">00</span></h2></div><button id="add-charger" class="button button-primary" type="button">＋ Add charger</button></div>
+            <div class="section-heading"><div><span class="section-kicker">USER ADDED</span><h2>Charger setup <span id="charger-count" class="count-pill">00</span></h2></div><button id="add-charger" class="button button-primary" type="button">＋ Add charger</button></div>
             <div id="setup-charger-list" class="charger-list-slot"><div id="charger-list" class="charger-list"></div></div>
         </section>
     </section>
     <section id="testing-screen" class="screen-panel">
+        <section class="station-column">
+            <div class="section-heading"><div><span class="section-kicker">USER ADDED</span><h2>Test bench <span id="test-bench-count" class="count-pill">00</span></h2></div></div>
+            <div id="test-bench-charger-list" class="charger-list-slot"></div>
+        </section>
+    </section>
+    <section id="load-test-screen" class="screen-panel" hidden>
         <section class="load-test-panel">
-            <div class="load-test-intro"><span class="section-kicker">BUILT-IN SCENARIO</span><h2>RFID charging cycle</h2><p>For the first N chargers in Setup order: connect and boot, plug in, present a unique RFID, charge for the chosen time, then unplug. Connections start at the selected ramp rate.</p><p class="load-test-help">The station worker handles every live OCPP session. Keep this browser tab open while the scenario runs so it can sequence the actions and clean up transactions.</p></div>
+            <div class="load-test-intro"><span class="section-kicker">BUILT-IN SCENARIO</span><h2>RFID charging cycle</h2><p>For the first N CSV-created chargers in import order: connect and boot, plug in, present a unique RFID, charge for the chosen time, then unplug. Connections start at the selected ramp rate.</p><p class="load-test-help">The station worker handles every live OCPP session. Keep this browser tab open while the scenario runs so it can sequence the actions and clean up transactions.</p></div>
             <form id="load-test-form">
                 <div class="form-row load-test-settings">
                     <label>Chargers to run<input name="charger_count" type="number" min="1" max="10000" value="1" required></label>
@@ -102,8 +109,10 @@
             <div id="load-test-summary" class="load-test-summary" role="status" aria-live="polite" hidden></div>
             <ul id="load-test-results" class="load-test-results" aria-label="Per-charger scenario results" hidden></ul>
         </section>
-        <section class="station-column">
-            <div id="test-bench-charger-list" class="charger-list-slot"></div>
+        <section class="csv-fleet-section">
+            <div class="section-heading"><div><span class="section-kicker">CSV CREATED</span><h2>Load test chargers <span id="csv-charger-count" class="count-pill">00</span></h2><p>Compact status view for imported charger profiles. Change a row’s view to move it to Test bench for individual controls.</p></div></div>
+            <p id="csv-charger-empty" class="csv-charger-empty" hidden>No CSV-created charger profiles yet. Import a fleet from Setup.</p>
+            <div id="csv-charger-list" class="csv-charger-list" aria-live="polite"></div>
         </section>
     </section>
 </main>
@@ -119,6 +128,7 @@
             <form data-action="save" class="config-form">
                 <div class="form-heading"><span>STATION CONFIGURATION</span><span class="saved-hint">Saved in local SQLite</span></div>
                 <label>Station identity<input name="station_identity" required></label>
+                <label>View<select name="creation_source" required><option value="manual">Test bench · user-added</option><option value="csv">Load test · CSV fleet</option></select><small>Choose where this charger appears.</small></label>
                 <label>CSMS password <span class="optional">OPTIONAL · BASIC AUTH</span><input name="csms_password" type="password" maxlength="1024" autocomplete="new-password" placeholder="No password saved"><small>Station identity is used as the Basic Authentication username.</small></label>
                 <label class="default-switch"><input name="clear_csms_password" type="checkbox" disabled>Clear saved password</label>
                 <label class="default-switch"><input name="uses_default_csms" type="checkbox">Use workspace CSMS URL</label>
@@ -134,6 +144,15 @@
             <div class="log-card"><div class="log-toolbar"><div class="log-toolbar-info"><span data-role="log-count" class="count-pill">00</span></div><div class="log-toolbar-actions"><button data-action="clear-log" class="button button-quiet button-small" type="button" title="Clear log" aria-label="Clear log" hidden>Clear</button></div></div><div class="log-content" data-role="log-content"><div class="empty-state"><div class="empty-icon">⌁</div><strong>Waiting for a message</strong><p>Connect this station to start its OCPP exchange.</p><div class="empty-line"></div></div></div><div class="log-footer"><span>OCPP-J · JSON</span></div></div>
         </section>
     </div>
+</template>
+<template id="csv-charger-template">
+    <article class="csv-charger-row" data-charger-id="">
+        <div class="csv-charger-identity"><strong data-role="station-identity"></strong><span data-role="device-description"></span></div>
+        <span data-role="connection-status" class="csv-charger-status"></span>
+        <span data-role="boot-status" class="csv-charger-boot"></span>
+        <span data-role="outlet-summary" class="csv-charger-outlets"></span>
+        <label class="csv-charger-view">View<select data-role="creation-source"><option value="csv">Load test</option><option value="manual">Test bench</option></select></label>
+    </article>
 </template>
 </body>
 </html>

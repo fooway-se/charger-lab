@@ -11,7 +11,7 @@ it('serves a standalone frontend with strict JavaScript', function (): void {
 
     $scriptPath = __DIR__ . '/../public/app.js';
 
-    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=7" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
+    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=8" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
 
     foreach (['name="csms_password"', 'name="clear_csms_password"', 'name="outlet_count"', 'name="outlet_topology"', 'name="uses_default_csms"', 'name="outlet_number"', 'id="workspace-csms-form"', 'id="workspace-tls-form"', 'name="tls_server_name"', 'name="tls_ca_certificate"', 'id="network-test-form"', 'data-role="outlet-list"', 'id="charger-template"', 'id="add-charger"'] as $requiredElement) {
         expect(!str_contains($html, $requiredElement))->toBeFalse("The GUI should expose setup and charger controls: {$requiredElement}");
@@ -92,6 +92,24 @@ it('provides a ramped RFID charging scenario with a live run summary', function 
         ->toContain('/api/command/status?command_id=')
         ->toContain('/api/command/cancel')
         ->toContain('beforeunload');
+});
+
+it('shows CSV-created chargers in a separate compact load-test view', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+    $styles = file_get_contents(__DIR__ . '/../public/style.css');
+
+    expect(!is_string($html) || !is_string($script) || !is_string($styles))->toBeFalse()
+        ->and($html)->toContain('data-screen-target="load-test-screen"')
+        ->toContain('id="load-test-screen"')
+        ->toContain('id="csv-charger-list"')
+        ->toContain('id="charger-list"')
+        ->toContain('id="csv-charger-template"')
+        ->toContain('name="creation_source"')
+        ->and($script)->toContain("charger.creation_source === 'csv'")
+        ->toContain('function renderCsvCharger(')
+        ->and($styles)->toContain('.csv-charger-row')
+        ->toContain('.csv-charger-outlets');
 });
 
 it('refreshes CSMS initiated state without losing in-progress form input', function (): void {
@@ -175,8 +193,8 @@ it('loads versioned frontend assets and gives active charging a visible badge', 
         : '';
 
     expect(!is_string($html))->toBeFalse()
-        ->and($html)->toContain('<script src="/app.js?v=7" defer></script>')
-        ->toContain('<link rel="stylesheet" href="/style.css?v=7">')
+        ->and($html)->toContain('<script src="/app.js?v=8" defer></script>')
+        ->toContain('<link rel="stylesheet" href="/style.css?v=8">')
         ->and($chargingIndicatorStyles)->toContain('min-height: 18px')
         ->toContain('padding: 3px 7px')
         ->toContain('background: #e5f5eb')
