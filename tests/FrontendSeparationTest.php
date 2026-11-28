@@ -11,7 +11,7 @@ it('serves a standalone frontend with strict JavaScript', function (): void {
 
     $scriptPath = __DIR__ . '/../public/app.js';
 
-    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=9" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
+    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=10" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
 
     foreach (['name="csms_password"', 'name="clear_csms_password"', 'name="outlet_count"', 'name="outlet_topology"', 'name="uses_default_csms"', 'name="outlet_number"', 'id="workspace-csms-form"', 'id="workspace-tls-form"', 'name="tls_server_name"', 'name="tls_ca_certificate"', 'id="network-test-form"', 'data-role="outlet-list"', 'id="charger-template"', 'id="add-charger"'] as $requiredElement) {
         expect(!str_contains($html, $requiredElement))->toBeFalse("The GUI should expose setup and charger controls: {$requiredElement}");
@@ -84,12 +84,17 @@ it('provides a ramped RFID charging scenario with a live run summary', function 
         ->toContain('name="charger_count"')
         ->toContain('name="chargers_per_second"')
         ->toContain('name="charge_duration_seconds"')
+        ->toContain('name="cycles_per_charger"')
+        ->toContain('Cycles per charger')
         ->toContain('name="rfid_prefix"')
         ->toContain('Fallback RFID prefix')
         ->toContain('CSV RFID overrides this prefix')
         ->toContain('id="load-test-summary"')
         ->toContain('id="load-test-results"')
         ->and($script)->toContain('/api/boot')
+        ->toContain('for (let cycle = 1; cycle <= run.cyclesPerCharger; cycle++)')
+        ->toContain('run.completedCycles++')
+        ->toContain('cycles complete')
         ->toContain('/api/outlet/plug-in')
         ->toContain('/api/authorize')
         ->toContain('/api/outlet/unplug')
@@ -198,8 +203,8 @@ it('loads versioned frontend assets and gives active charging a visible badge', 
         : '';
 
     expect(!is_string($html))->toBeFalse()
-        ->and($html)->toContain('<script src="/app.js?v=9" defer></script>')
-        ->toContain('<link rel="stylesheet" href="/style.css?v=9">')
+        ->and($html)->toContain('<script src="/app.js?v=10" defer></script>')
+        ->toContain('<link rel="stylesheet" href="/style.css?v=10">')
         ->and($chargingIndicatorStyles)->toContain('min-height: 18px')
         ->toContain('padding: 3px 7px')
         ->toContain('background: #e5f5eb')

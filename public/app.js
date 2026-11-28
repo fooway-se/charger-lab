@@ -106,13 +106,13 @@ function renderLoadTestRun(run) {
         ? (run.cancelRequested ? 'Stopped' : 'Complete')
         : (run.cancelRequested ? 'Stopping and unplugging active vehicles' : 'Running');
     loadTestSummary.hidden = false;
-    loadTestSummary.textContent = `${state} · ${run.started}/${run.results.length} started · ${run.connected} connected · ${run.authorized} RFID authorizations · ${run.completed} completed · ${run.failed} failed`;
+    loadTestSummary.textContent = `${state} · ${run.started}/${run.results.length} started · ${run.connected} connected · ${run.authorized} RFID authorizations · ${run.completedCycles}/${run.totalCycles} cycles complete · ${run.failed} failed`;
     loadTestResults.hidden = false;
     loadTestResults.replaceChildren();
     for (const result of run.results) {
         const item = document.createElement('li');
         item.dataset.status = result.status;
-        item.textContent = `${result.station_identity} · ${result.status}${result.error ? ` — ${result.error}` : ''}`;
+        item.textContent = `${result.station_identity} · ${result.status} · ${result.completedCycles}/${run.cyclesPerCharger} cycles${result.error ? ` — ${result.error}` : ''}`;
         loadTestResults.append(item);
     }
 }
@@ -199,41 +199,50 @@ async function runChargerScenario(run, charger, index) {
             return;
         }
 
-        const plugIn = await queueLoadTestCommand(run, '/api/outlet/plug-in', { charger_id: charger.id, outlet_number: 1 });
-        if (plugIn.cancelled) {
-            result.status = 'Cancelled';
-            return;
-        }
-        pluggedIn = true;
-        result.status = 'Vehicle plugged in';
-        renderLoadTestRun(run);
-        if (run.cancelRequested) {
-            return;
-        }
-
         const token = charger.rfid_token || `${run.rfidPrefix}-${run.id}-${String(index + 1).padStart(4, '0')}`;
-        const authorization = await queueLoadTestCommand(run, '/api/authorize', { charger_id: charger.id, outlet_number: 1, rfid_token: token });
-        if (authorization.cancelled) {
-            result.status = 'Stopping';
-            return;
+        for (let cycle = 1; cycle <= run.cyclesPerCharger; cycle++) {
+            if (run.cancelRequested) {
+                result.status = 'Cancelled';
+                return;
+            }
+
+            result.status = `Plugging in (${cycle}/${run.cyclesPerCharger})`;
+            renderLoadTestRun(run);
+            const plugIn = await queueLoadTestCommand(run, '/api/outlet/plug-in', { charger_id: charger.id, outlet_number: 1 });
+            if (plugIn.cancelled) {
+                result.status = 'Cancelled';
+                return;
+            }
+            pluggedIn = true;
+            if (run.cancelRequested) {
+                return;
+            }
+
+            const authorization = await queueLoadTestCommand(run, '/api/authorize', { charger_id: charger.id, outlet_number: 1, rfid_token: token });
+            if (authorization.cancelled) {
+                result.status = 'Stopping';
+                return;
+            }
+            if (authorization.result?.idTokenInfo?.status !== 'Accepted') {
+                throw new Error(`RFID was ${authorization.result?.idTokenInfo?.status || 'not accepted'}.`);
+            }
+            run.authorized++;
+            result.status = `Charging (${cycle}/${run.cyclesPerCharger})`;
+            renderLoadTestRun(run);
+            await waitForLoadTest(run, run.chargeDurationMs);
+            result.status = `Stopping (${cycle}/${run.cyclesPerCharger})`;
+            renderLoadTestRun(run);
+            await queueLoadTestCommand(run, '/api/outlet/unplug', { charger_id: charger.id, outlet_number: 1 });
+            pluggedIn = false;
+            if (run.cancelRequested) {
+                result.status = 'Cancelled';
+                return;
+            }
+            run.completedCycles++;
+            result.completedCycles = cycle;
+            renderLoadTestRun(run);
         }
-        if (authorization.result?.idTokenInfo?.status !== 'Accepted') {
-            throw new Error(`RFID was ${authorization.result?.idTokenInfo?.status || 'not accepted'}.`);
-        }
-        run.authorized++;
-        result.status = 'Charging';
-        renderLoadTestRun(run);
-        await waitForLoadTest(run, run.chargeDurationMs);
-        result.status = 'Stopping';
-        renderLoadTestRun(run);
-        await queueLoadTestCommand(run, '/api/outlet/unplug', { charger_id: charger.id, outlet_number: 1 });
-        pluggedIn = false;
-        if (run.cancelRequested) {
-            result.status = 'Cancelled';
-        } else {
-            run.completed++;
-            result.status = 'Completed';
-        }
+        result.status = 'Completed';
     } catch (error) {
         failure = error;
     } finally {
@@ -271,12 +280,14 @@ async function startLoadTest() {
     const chargerCount = Number(loadTestForm.elements.namedItem('charger_count').value);
     const chargersPerSecond = Number(loadTestForm.elements.namedItem('chargers_per_second').value);
     const chargeDuration = Number(loadTestForm.elements.namedItem('charge_duration_seconds').value);
+    const cyclesPerCharger = Number(loadTestForm.elements.namedItem('cycles_per_charger').value);
     const rfidPrefix = loadTestForm.elements.namedItem('rfid_prefix').value.trim();
     if (!Number.isInteger(chargerCount) || chargerCount < 1
         || !Number.isFinite(chargersPerSecond) || chargersPerSecond < 0.1 || chargersPerSecond > 20
         || !Number.isInteger(chargeDuration) || chargeDuration < 1 || chargeDuration > 3600
+        || !Number.isInteger(cyclesPerCharger) || cyclesPerCharger < 1 || cyclesPerCharger > 1000
         || !/^[A-Za-z0-9._-]{1,8}$/.test(rfidPrefix)) {
-        showNotice('Check the charger count, ramp rate, charge duration, and RFID prefix.', true);
+        showNotice('Check the charger count, ramp rate, charge duration, cycle count, and RFID prefix.', true);
         return;
     }
 
@@ -301,11 +312,13 @@ async function startLoadTest() {
             rfidPrefix,
             rampIntervalMs: 1000 / chargersPerSecond,
             chargeDurationMs: chargeDuration * 1000,
-            results: chargers.map((charger) => ({ station_identity: charger.station_identity, status: 'Waiting', error: '' })),
+            cyclesPerCharger,
+            totalCycles: chargers.length * cyclesPerCharger,
+            results: chargers.map((charger) => ({ station_identity: charger.station_identity, status: 'Waiting', completedCycles: 0, error: '' })),
             started: 0,
             connected: 0,
             authorized: 0,
-            completed: 0,
+            completedCycles: 0,
             failed: 0,
             cancelRequested: false,
             finished: false,
