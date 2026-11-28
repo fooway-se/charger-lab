@@ -8,9 +8,88 @@ const setupScreen = document.querySelector('#setup-screen');
 const testingScreen = document.querySelector('#testing-screen');
 const networkTestForm = document.querySelector('#network-test-form');
 const networkTestResult = document.querySelector('#network-test-result');
+const chargerImportForm = document.querySelector('#charger-import-form');
+const chargerImportCsv = document.querySelector('#charger-import-csv');
+const chargerImportPreview = document.querySelector('#charger-import-preview');
+const chargerImportPreviewButton = document.querySelector('#charger-import-preview-button');
+const chargerImportSubmit = document.querySelector('#charger-import-submit');
+let chargerImportPreviewSignature = null;
 
 function formValues(form) {
     return Object.fromEntries(new FormData(form).entries());
+}
+
+function chargerImportPayload() {
+    return {
+        csv: chargerImportCsv.value,
+        vendor_name: chargerImportForm.elements.namedItem('vendor_name').value,
+        model: chargerImportForm.elements.namedItem('model').value,
+        outlet_count: chargerImportForm.elements.namedItem('outlet_count').value,
+        outlet_topology: chargerImportForm.elements.namedItem('outlet_topology').value,
+    };
+}
+
+function currentChargerImportSignature() {
+    const workspaceCsmsUrl = document.querySelector('#charger-import-csms-url').textContent;
+    return JSON.stringify([chargerImportPayload(), workspaceCsmsUrl]);
+}
+
+function invalidateChargerImportPreview() {
+    chargerImportPreviewSignature = null;
+    chargerImportSubmit.disabled = true;
+    chargerImportPreview.hidden = true;
+    chargerImportPreview.replaceChildren();
+}
+
+function renderChargerImportPreview(result) {
+    chargerImportPreview.replaceChildren();
+    chargerImportPreview.hidden = false;
+    const summary = document.createElement('p');
+    summary.className = 'import-preview-summary';
+    summary.textContent = result.valid
+        ? `${result.count} charger ${result.count === 1 ? 'profile is' : 'profiles are'} ready to import.`
+        : `${result.count} station ${result.count === 1 ? 'identity was' : 'identities were'} read. Fix the issues before importing.`;
+    chargerImportPreview.append(summary);
+
+    if (result.errors.length > 0) {
+        const errors = document.createElement('ul');
+        errors.className = 'import-preview-errors';
+        for (const message of result.errors) {
+            const item = document.createElement('li');
+            item.textContent = message;
+            errors.append(item);
+        }
+        chargerImportPreview.append(errors);
+    }
+
+    if (result.rows.length > 0) {
+        const table = document.createElement('table');
+        table.className = 'import-preview-table';
+        const head = document.createElement('thead');
+        const headerRow = document.createElement('tr');
+        for (const heading of ['CSV row', 'Station identity']) {
+            const cell = document.createElement('th');
+            cell.scope = 'col';
+            cell.textContent = heading;
+            headerRow.append(cell);
+        }
+        head.append(headerRow);
+        const body = document.createElement('tbody');
+        for (const row of result.rows) {
+            const tableRow = document.createElement('tr');
+            const line = document.createElement('td');
+            line.textContent = String(row.row);
+            const identity = document.createElement('td');
+            identity.textContent = row.station_identity;
+            tableRow.append(line, identity);
+            body.append(tableRow);
+        }
+        table.append(head, body);
+        chargerImportPreview.append(table);
+    }
+
+    chargerImportPreviewSignature = currentChargerImportSignature();
+    chargerImportSubmit.disabled = result.valid !== true;
 }
 
 function setTextContent(element, value) {
@@ -401,6 +480,7 @@ function renderState(state, preserveFormInput = false) {
         const defaultCsmsUrl = workspaceCsmsForm.elements.namedItem('default_csms_url');
         if (defaultCsmsUrl.value !== state.settings.default_csms_url) {
             defaultCsmsUrl.value = state.settings.default_csms_url;
+            invalidateChargerImportPreview();
         }
         const tlsForm = document.querySelector('#workspace-tls-form');
         const tlsServerName = tlsForm.elements.namedItem('tls_server_name');
@@ -419,6 +499,11 @@ function renderState(state, preserveFormInput = false) {
         }
         const clearCertificate = tlsForm.elements.namedItem('clear_tls_ca_certificate');
         clearCertificate.disabled = !state.settings.has_tls_ca_certificate;
+    }
+    const importCsmsUrl = document.querySelector('#charger-import-csms-url');
+    if (importCsmsUrl.textContent !== state.settings.default_csms_url) {
+        setTextContent(importCsmsUrl, state.settings.default_csms_url);
+        invalidateChargerImportPreview();
     }
 
     const existingWorkspaces = new Map(Array.from(
@@ -697,6 +782,65 @@ document.querySelector('#workspace-csms-form').addEventListener('submit', async 
         await postAction('/api/settings/csms', formValues(event.currentTarget));
     } catch (error) {
         showNotice(error.message, true);
+    }
+});
+
+chargerImportForm.addEventListener('input', invalidateChargerImportPreview);
+document.querySelector('#charger-import-file').addEventListener('change', async (event) => {
+    const file = event.currentTarget.files[0];
+    if (!file) {
+        return;
+    }
+    if (file.size > 5_000_000) {
+        chargerImportCsv.value = '';
+        invalidateChargerImportPreview();
+        renderChargerImportPreview({ valid: false, count: 0, rows: [], errors: ['CSV must be 5 MB or smaller.'] });
+        return;
+    }
+
+    chargerImportCsv.value = await file.text();
+    invalidateChargerImportPreview();
+});
+
+chargerImportPreviewButton.addEventListener('click', async () => {
+    chargerImportPreviewButton.disabled = true;
+    try {
+        const result = await api('/api/charger/import/preview', {
+            method: 'POST',
+            body: JSON.stringify(chargerImportPayload()),
+        });
+        renderChargerImportPreview(result);
+    } catch (error) {
+        renderChargerImportPreview({ valid: false, count: 0, rows: [], errors: [error.message] });
+    } finally {
+        chargerImportPreviewButton.disabled = false;
+    }
+});
+
+chargerImportSubmit.addEventListener('click', async () => {
+    if (chargerImportPreviewSignature !== currentChargerImportSignature()) {
+        invalidateChargerImportPreview();
+        showNotice('Preview the current CSV and charger defaults before importing.', true);
+        return;
+    }
+
+    chargerImportSubmit.disabled = true;
+    chargerImportPreviewButton.disabled = true;
+    try {
+        const result = await api('/api/charger/import', {
+            method: 'POST',
+            body: JSON.stringify(chargerImportPayload()),
+        });
+        chargerImportCsv.value = '';
+        document.querySelector('#charger-import-file').value = '';
+        invalidateChargerImportPreview();
+        await refreshState().catch(() => {});
+        showNotice(result.notice);
+    } catch (error) {
+        invalidateChargerImportPreview();
+        showNotice(error.message, true);
+    } finally {
+        chargerImportPreviewButton.disabled = false;
     }
 });
 

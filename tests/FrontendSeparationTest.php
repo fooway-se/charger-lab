@@ -11,7 +11,7 @@ it('serves a standalone frontend with strict JavaScript', function (): void {
 
     $scriptPath = __DIR__ . '/../public/app.js';
 
-    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=5" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
+    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=6" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
 
     foreach (['name="csms_password"', 'name="clear_csms_password"', 'name="outlet_count"', 'name="outlet_topology"', 'name="uses_default_csms"', 'name="outlet_number"', 'id="workspace-csms-form"', 'id="workspace-tls-form"', 'name="tls_server_name"', 'name="tls_ca_certificate"', 'id="network-test-form"', 'data-role="outlet-list"', 'id="charger-template"', 'id="add-charger"'] as $requiredElement) {
         expect(!str_contains($html, $requiredElement))->toBeFalse("The GUI should expose setup and charger controls: {$requiredElement}");
@@ -53,6 +53,23 @@ it('separates network setup and connection testing from the OCPP test bench', fu
         ->and($script)->toContain('/api/connection/test')
         ->and($script)->toContain('/api/settings/tls')
         ->and($script)->toContain('data-screen-target');
+});
+
+it('provides a CSV fleet import preview that never exposes imported passwords', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+
+    expect(!is_string($html) || !is_string($script))->toBeFalse()
+        ->and($html)->toContain('id="charger-import-form"')
+        ->toContain('id="charger-import-csv"')
+        ->toContain('id="charger-import-file"')
+        ->toContain('id="charger-import-preview"')
+        ->toContain('name="outlet_count"')
+        ->toContain('name="outlet_topology"')
+        ->and($script)->toContain('/api/charger/import/preview')
+        ->toContain('/api/charger/import')
+        ->toContain('station_identity')
+        ->toContain('charger-import-preview');
 });
 
 it('refreshes CSMS initiated state without losing in-progress form input', function (): void {
@@ -136,8 +153,8 @@ it('loads versioned frontend assets and gives active charging a visible badge', 
         : '';
 
     expect(!is_string($html))->toBeFalse()
-        ->and($html)->toContain('<script src="/app.js?v=5" defer></script>')
-        ->toContain('<link rel="stylesheet" href="/style.css?v=5">')
+        ->and($html)->toContain('<script src="/app.js?v=6" defer></script>')
+        ->toContain('<link rel="stylesheet" href="/style.css?v=6">')
         ->and($chargingIndicatorStyles)->toContain('min-height: 18px')
         ->toContain('padding: 3px 7px')
         ->toContain('background: #e5f5eb')

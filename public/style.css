@@ -70,6 +70,33 @@ h1 { margin-bottom: 7px; font: 720 34px var(--display); letter-spacing: -1.3px; 
 .network-test-panel .button { flex: 0 0 auto; }
 .network-test-result { grid-column: 1 / -1; padding: 11px 13px; border: 1px solid #cce3d7; border-radius: 8px; background: #edf7f1; color: #286b55; font-size: 12px; line-height: 1.5; }
 .network-test-result.result-error { border-color: #f0cfcc; background: #fff5f4; color: #94433e; }
+.charger-import-panel { display: grid; grid-template-columns: minmax(230px, .7fr) minmax(0, 1.3fr); gap: 18px 30px; padding: 23px; margin-bottom: 27px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 2px 5px rgb(24 48 40 / 4%), 0 12px 28px rgb(24 48 40 / 5%); }
+.charger-import-intro h2 { margin-bottom: 5px; }
+.charger-import-intro p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.charger-import-intro .import-csms-url { margin-top: 13px; }
+.import-csms-url code, .charger-import-panel code { font: 400 10px var(--mono); overflow-wrap: anywhere; }
+.import-csms-url code { display: block; margin-top: 4px; color: #315f4d; }
+.charger-import-panel form { min-width: 0; }
+.import-source-row { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 13px; }
+.import-source-row label { flex: 1; margin: 0; }
+.import-source-row > span { padding-bottom: 11px; color: var(--muted); font-size: 10px; }
+.charger-import-panel input[type="file"] { height: auto; min-height: 40px; padding: 8px; font-size: 10px; }
+.charger-import-panel textarea { width: 100%; min-height: 126px; margin-top: 6px; padding: 10px 11px; border: 1px solid #d6e0d9; border-radius: 7px; resize: vertical; background: #fff; color: #273431; font: 400 10px/1.55 var(--mono); }
+.charger-import-panel textarea:focus { border-color: #56a58a; outline: none; box-shadow: 0 0 0 3px rgb(60 155 117 / 11%); }
+.import-defaults { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
+.import-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.import-actions .button { flex: 0 0 auto; }
+.import-actions .button-primary { min-width: 142px; }
+.charger-import-preview { grid-column: 1 / -1; max-height: 250px; overflow: auto; padding: 13px; border: 1px solid #dce8df; border-radius: 8px; background: #f8fbf9; color: #41564b; font-size: 10px; }
+.charger-import-preview[hidden] { display: none; }
+.import-preview-summary { margin: 0 0 8px; font-weight: 700; }
+.import-preview-errors { margin: 0 0 10px; padding-left: 18px; color: #9a453e; line-height: 1.5; }
+.import-preview-table { width: 100%; border-collapse: collapse; font: 400 10px var(--mono); }
+.import-preview-table th, .import-preview-table td { padding: 6px 8px; border-bottom: 1px solid #e2ebe4; text-align: left; }
+.import-preview-table th { color: #65746b; font-weight: 600; }
+.import-preview-table td:last-child { overflow-wrap: anywhere; }
+.charger-import-preview button { margin-top: 10px; }
+.charger-import-panel .button:disabled { cursor: not-allowed; opacity: .55; }
 .charger-list-slot { display: grid; gap: 22px; }
 body[data-active-screen="setup-screen"] .charger-workspace { grid-template-columns: minmax(0, 1fr); }
 body[data-active-screen="setup-screen"] .log-column,
@@ -244,6 +271,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
     .tls-settings .button { justify-self: stretch; }
     .network-test-panel { grid-template-columns: 1fr; gap: 14px; }
     .network-test-panel form { align-items: stretch; flex-direction: column; }
+    .charger-import-panel { grid-template-columns: 1fr; gap: 14px; }
+    .import-defaults { grid-template-columns: 1fr 1fr; gap: 0 12px; }
     .session-label { display: none; }
 }
 
@@ -254,6 +283,11 @@ button:disabled { cursor: not-allowed; opacity: .58; }
     .notice > span:last-child { white-space: normal; }
     h1 { font-size: 28px; }
     .workspace-settings form { align-items: stretch; flex-direction: column; }
+    .import-source-row { align-items: stretch; flex-direction: column; gap: 3px; }
+    .import-source-row > span { padding-bottom: 0; }
+    .import-defaults { grid-template-columns: 1fr; gap: 0; }
+    .import-actions { flex-direction: column; }
+    .import-actions .button-primary { min-width: 0; }
     .screen-navigation { width: 100%; }
     .screen-navigation button { flex: 1; }
     .charger-card-top { gap: 15px; padding: 19px 16px; }
