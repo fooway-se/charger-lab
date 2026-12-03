@@ -11,6 +11,15 @@ final class LogFileUploader implements LogUploader
 {
     public function upload(string $remoteLocation, string $filename, string $contents): bool
     {
+        try {
+            $scheme = parse_url($remoteLocation, PHP_URL_SCHEME);
+        } catch (\ValueError) {
+            return false;
+        }
+        if (in_array($scheme, ['ftp', 'ftps'], true)) {
+            return $this->uploadFtp($remoteLocation, $filename, $contents, $scheme === 'ftps');
+        }
+
         $url = $remoteLocation;
         if (str_ends_with((string) (parse_url($url, PHP_URL_PATH) ?: ''), '/')) {
             $url .= rawurlencode($filename);
@@ -56,5 +65,45 @@ final class LogFileUploader implements LogUploader
         }
 
         return false;
+    }
+
+    private function uploadFtp(string $remoteLocation, string $filename, string $contents, bool $secure): bool
+    {
+        $parts = parse_url($remoteLocation);
+        $connect = $secure ? 'ftp_ssl_connect' : 'ftp_connect';
+        if (!is_array($parts) || !isset($parts['host']) || !function_exists($connect)) {
+            return false;
+        }
+
+        $connection = @$connect($parts['host'], $parts['port'] ?? ($secure ? 990 : 21), 3);
+        if ($connection === false) {
+            return false;
+        }
+
+        try {
+            $username = isset($parts['user']) ? rawurldecode($parts['user']) : 'anonymous';
+            $password = isset($parts['pass']) ? rawurldecode($parts['pass']) : 'anonymous@';
+            if (!@ftp_login($connection, $username, $password) || !@ftp_pasv($connection, true)) {
+                return false;
+            }
+
+            $remotePath = rawurldecode($parts['path'] ?? '/');
+            if (str_ends_with($remotePath, '/')) {
+                $remotePath .= rawurlencode($filename);
+            }
+            $stream = fopen('php://temp', 'r+b');
+            if (!is_resource($stream)) {
+                return false;
+            }
+            fwrite($stream, $contents);
+            rewind($stream);
+            try {
+                return @ftp_fput($connection, $remotePath, $stream, FTP_BINARY);
+            } finally {
+                fclose($stream);
+            }
+        } finally {
+            @ftp_close($connection);
+        }
     }
 }

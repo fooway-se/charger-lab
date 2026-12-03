@@ -1061,6 +1061,17 @@ final class StationSessionWorker
                     return $this->logRetrievals->request($chargerId, $payload, $this->sessions[$chargerId]['url'] ?? null);
                 }
 
+                if ($isOcpp16 && $action === 'GetDiagnostics') {
+                    $response = $this->logRetrievals->requestDiagnostics(
+                        $chargerId,
+                        $payload,
+                        $this->sessions[$chargerId]['url'] ?? null,
+                    );
+                    $this->logRetrievals->diagnosticsResponseSent($chargerId, $response['fileName']);
+
+                    return $response;
+                }
+
                 if ($action === 'CustomerInformation') {
                     return $customerInformation->request($payload);
                 }
@@ -1628,8 +1639,15 @@ final class StationSessionWorker
     private function sendPendingLogStatusNotifications(int $chargerId): bool
     {
         $sent = false;
+        $charger = $this->chargers->get($chargerId);
+        $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
         while (($notification = $this->logRetrievals->takeNextNotification($chargerId)) !== null) {
-            $this->createOcppClient($chargerId)->request('LogStatusNotification', $notification);
+            if ($isOcpp16) {
+                $status = $notification['status'] === 'UploadFailure' ? 'UploadFailed' : $notification['status'];
+                $this->createOcppClient($chargerId)->request('DiagnosticsStatusNotification', ['status' => $status]);
+            } else {
+                $this->createOcppClient($chargerId)->request('LogStatusNotification', $notification);
+            }
             $sent = true;
         }
 

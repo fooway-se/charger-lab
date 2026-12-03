@@ -58,6 +58,40 @@ it('uploads diagnostics and reports Uploading followed by Uploaded', function ()
         ->and($uploader->uploads[0]['contents'])->toContain('Heartbeat');
 });
 
+it('answers an OCPP 1.6 GetDiagnostics request with a filename and reports upload status', function (): void {
+    [$chargerId, $logs, $uploader, $manager] = createLogRetrievalManager([true]);
+    $logs->record($chargerId, 'outgoing', 'Heartbeat', '[2,"id","Heartbeat",{}]');
+
+    $response = $manager->requestDiagnostics($chargerId, [
+        'location' => 'http://127.0.0.1:8080/logs/',
+        'retries' => 0,
+        'retryInterval' => 0,
+    ], 'ws://ocpp-gateway:8080/ocpp/station-1');
+    $filename = $response['fileName'] ?? '';
+    $manager->diagnosticsResponseSent($chargerId, $filename);
+
+    expect($filename)->toBeString()->not->toBe('')
+        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'Uploading'])
+        ->and($manager->uploadWhenDue($chargerId))->toBeTrue()
+        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'Uploaded'])
+        ->and($uploader->uploads[0]['remoteLocation'])->toBe('http://ocpp-gateway:8080/logs/')
+        ->and($uploader->uploads[0]['contents'])->toContain('Heartbeat');
+})->group('unit');
+
+it('reports a failed OCPP 1.6 diagnostics upload after the configured retries', function (): void {
+    [$chargerId, , $uploader, $manager] = createLogRetrievalManager([false]);
+    $response = $manager->requestDiagnostics($chargerId, [
+        'location' => 'ftp://127.0.0.1:21/files/failedLocation',
+        'retries' => 0,
+    ]);
+    $manager->diagnosticsResponseSent($chargerId, $response['fileName']);
+    $manager->takeNextNotification($chargerId);
+
+    expect($manager->uploadWhenDue($chargerId))->toBeTrue()
+        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'UploadFailure'])
+        ->and($uploader->uploads[0]['remoteLocation'])->toBe('ftp://127.0.0.1:21/files/failedLocation');
+})->group('unit');
+
 it('routes loopback log upload locations through the active CSMS hostname', function (): void {
     [$chargerId, , $uploader, $manager] = createLogRetrievalManager([true]);
     $request = getLogRequest(27);
