@@ -13,10 +13,24 @@ use ChargerEmulator\Storage\DeviceModelSettingsRepository;
 final class Ocpp16ConfigurationRequestHandler
 {
     private const CONFIGURATION_KEYS = [
-        'HeartbeatInterval' => ['setting' => 'HeartbeatInterval', 'minimum' => 1],
+        'AuthorizeRemoteTxRequests' => ['setting' => 'AuthorizeRemoteTxRequests', 'type' => 'boolean'],
+        'ClockAlignedDataInterval' => ['setting' => 'Interval', 'minimum' => 0],
         'ConnectionTimeOut' => ['setting' => 'EVConnectionTimeOut', 'minimum' => 1],
-        'MeterValueSampleInterval' => ['setting' => 'TxUpdatedInterval', 'minimum' => 0],
+        'ConnectorPhaseRotation' => ['setting' => 'ConnectorPhaseRotation', 'type' => 'phaseRotation'],
+        'HeartbeatInterval' => ['setting' => 'HeartbeatInterval', 'minimum' => 1],
+        'LocalAuthorizeOffline' => ['setting' => 'LocalAuthorizeOffline', 'type' => 'boolean'],
+        'LocalPreAuthorize' => ['setting' => 'LocalPreAuthorize', 'type' => 'boolean'],
+        'MeterValuesAlignedData' => ['setting' => 'Measurands', 'type' => 'measurands'],
         'MeterValuesSampledData' => ['setting' => 'TxUpdatedMeasurands', 'type' => 'measurands'],
+        'MeterValueSampleInterval' => ['setting' => 'TxUpdatedInterval', 'minimum' => 0],
+        'ResetRetries' => ['setting' => 'ResetRetries', 'minimum' => 0],
+        'StopTransactionOnEVSideDisconnect' => ['setting' => 'StopTxOnEVSideDisconnect', 'type' => 'boolean'],
+        'StopTransactionOnInvalidId' => ['setting' => 'StopTxOnInvalidId', 'type' => 'boolean'],
+        'StopTxnAlignedData' => ['setting' => 'AlignedTxEndedMeasurands', 'type' => 'measurands'],
+        'StopTxnSampledData' => ['setting' => 'TxEndedMeasurands', 'type' => 'measurands'],
+        'TransactionMessageAttempts' => ['setting' => 'Ocpp16TransactionMessageAttempts', 'minimum' => 1],
+        'TransactionMessageRetryInterval' => ['setting' => 'Ocpp16TransactionMessageRetryInterval', 'minimum' => 0],
+        'UnlockConnectorOnEVSideDisconnect' => ['setting' => 'UnlockConnectorOnEVSideDisconnect', 'type' => 'boolean'],
     ];
 
     public function __construct(
@@ -74,12 +88,13 @@ final class Ocpp16ConfigurationRequestHandler
         }
 
         if (isset($definition['minimum'])) {
-            $integer = filter_var($value, FILTER_VALIDATE_INT);
+            $integer = preg_match('/^(0|[1-9][0-9]*)$/', $value) === 1
+                ? filter_var($value, FILTER_VALIDATE_INT)
+                : false;
             if (!is_int($integer) || $integer < $definition['minimum']) {
                 return ['status' => 'Rejected'];
             }
-        } elseif (($definition['type'] ?? null) === 'measurands'
-            && MeterMeasurands::parse($value) === null) {
+        } elseif (!$this->isValidValue($definition['type'] ?? '', $value)) {
             return ['status' => 'Rejected'];
         }
 
@@ -110,5 +125,35 @@ final class Ocpp16ConfigurationRequestHandler
             'value' => $this->settings->get($this->chargerId, $definition['setting']) ?? '',
             'readonly' => false,
         ];
+    }
+
+    private function isValidValue(string $type, string $value): bool
+    {
+        return match ($type) {
+            'boolean' => in_array($value, ['true', 'false'], true),
+            'measurands' => MeterMeasurands::parse($value) !== null,
+            'phaseRotation' => $this->isValidPhaseRotation($value),
+            default => false,
+        };
+    }
+
+    private function isValidPhaseRotation(string $value): bool
+    {
+        if ($value === 'NotApplicable') {
+            return true;
+        }
+
+        $rotations = ['NotApplicable', 'Unknown', 'RST', 'RTS', 'SRT', 'STR', 'TRS', 'TSR'];
+        $seenConnectors = [];
+        foreach (explode(',', $value) as $entry) {
+            if (preg_match('/^(0|[1-9][0-9]*)\.([A-Za-z]+)$/', $entry, $matches) !== 1
+                || !in_array($matches[2], $rotations, true)
+                || in_array($matches[1], $seenConnectors, true)) {
+                return false;
+            }
+            $seenConnectors[] = $matches[1];
+        }
+
+        return $seenConnectors !== [];
     }
 }

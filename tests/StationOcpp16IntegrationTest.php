@@ -186,6 +186,30 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         } while (microtime(true) < $periodicMeterDeadline);
         expect(count($periodicMeterCalls))->toBeGreaterThanOrEqual(2, 'The OCPP 1.6 transaction should send periodic MeterValues.');
 
+        $settingsDatabase = Database::connect($databasePath);
+        $clockSettings = new DeviceModelSettingsRepository($settingsDatabase);
+        $clockSettings->set($chargerId, 'Interval', '1');
+        $clockSettings->set($chargerId, 'Measurands', 'Energy.Active.Import.Register');
+        unset($clockSettings, $settingsDatabase);
+        $clockMeterDeadline = microtime(true) + 2.5;
+        do {
+            [$clockStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $clockState = is_string($clockStateBody) ? json_decode($clockStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $clockMessages = array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($clockState['chargers'][0]['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+            );
+            $clockMeterCalls = array_values(array_filter($clockMessages, static fn (array $message): bool =>
+                ($message[2] ?? null) === 'MeterValues'
+                && ($message[3]['meterValue'][0]['sampledValue'][0]['context'] ?? null) === 'Sample.Clock'
+            ));
+            if ($clockMeterCalls !== []) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $clockMeterDeadline);
+        expect($clockMeterCalls)->not->toBe([], 'OCPP 1.6 should report clock-aligned samples at the configured interval.');
+
         [, $unplugHeaders] = request(
             "http://127.0.0.1:{$appPort}/api/outlet/unplug",
             'POST',
@@ -193,6 +217,26 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             'application/json',
         );
         expect(!str_contains($unplugHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 transaction should stop when the vehicle unplugs.');
+
+        $idleClockDeadline = microtime(true) + 2.5;
+        do {
+            [$idleClockStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $idleClockState = is_string($idleClockStateBody) ? json_decode($idleClockStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $idleClockMessages = array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($idleClockState['chargers'][0]['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+            );
+            $idleClockCalls = array_values(array_filter($idleClockMessages, static fn (array $message): bool =>
+                ($message[2] ?? null) === 'MeterValues'
+                && ($message[3]['connectorId'] ?? null) === 0
+                && ($message[3]['meterValue'][0]['sampledValue'][0]['context'] ?? null) === 'Sample.Clock'
+            ));
+            if ($idleClockCalls !== []) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $idleClockDeadline);
+        expect($idleClockCalls)->not->toBe([], 'OCPP 1.6 should report station-level clock-aligned samples while idle.');
 
         [$completedStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
         $completedState = is_string($completedStateBody) ? json_decode($completedStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
@@ -238,6 +282,10 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             'application/json',
         );
         expect(!str_contains($authorizedPlugHeaders[0] ?? '', '200'))->toBeFalse('The authorized OCPP 1.6 vehicle should start its transaction when it plugs in.');
+
+        $settingsDatabase = Database::connect($databasePath);
+        (new DeviceModelSettingsRepository($settingsDatabase))->set($chargerId, 'AuthorizeRemoteTxRequests', 'true');
+        unset($settingsDatabase);
 
         [$localStopBody, $localStopHeaders] = request(
             "http://127.0.0.1:{$appPort}/api/authorize",
@@ -302,9 +350,13 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         );
         $remoteStartCalls = array_values(array_filter($remoteStopMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StartTransaction'));
         $remoteStopCalls = array_values(array_filter($remoteStopMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'));
+        $remoteAuthorizeCalls = array_values(array_filter($remoteStopMessages, static fn (array $message): bool =>
+            ($message[2] ?? null) === 'Authorize' && ($message[3]['idTag'] ?? null) === 'REMOTE-16'
+        ));
 
         expect($remoteStopOutlet['connector_status'] ?? null)->toBe('Available')
             ->and($remoteStartCalls[2][3]['idTag'] ?? null)->toBe('REMOTE-16')
+            ->and(count($remoteAuthorizeCalls))->toBe(1, 'Remote start should authorize first when AuthorizeRemoteTxRequests is true.')
             ->and($remoteStopCalls[2][3]['reason'] ?? null)->toBe('Remote');
 
         [, $resetPlugHeaders] = request(

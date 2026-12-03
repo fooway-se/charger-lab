@@ -34,13 +34,19 @@ it('preserves existing sampled data settings when adding a writable variable', f
     $settings->set($chargerId, 'Interval', '300');
     $settings->set($chargerId, 'SendDuringIdle', 'true');
     $settings->set($chargerId, 'AllowNewSessionsPendingFirmwareUpdate', 'true');
+    $settings->set($chargerId, 'AuthorizeRemoteTxRequests', 'true');
+    $settings->set($chargerId, 'ConnectorPhaseRotation', 'NotApplicable');
+    $settings->set($chargerId, 'UnlockConnectorOnEVSideDisconnect', 'false');
 
     expect($settings->get($chargerId, 'TxUpdatedInterval'))->toBe('7')
         ->and($settings->get($chargerId, 'TxStartedMeasurands'))->toBe('')
         ->and($settings->get($chargerId, 'Measurands'))->toBe('')
         ->and($settings->get($chargerId, 'Interval'))->toBe('300')
         ->and($settings->get($chargerId, 'SendDuringIdle'))->toBe('true')
-        ->and($settings->get($chargerId, 'AllowNewSessionsPendingFirmwareUpdate'))->toBe('true');
+        ->and($settings->get($chargerId, 'AllowNewSessionsPendingFirmwareUpdate'))->toBe('true')
+        ->and($settings->get($chargerId, 'AuthorizeRemoteTxRequests'))->toBe('true')
+        ->and($settings->get($chargerId, 'ConnectorPhaseRotation'))->toBe('NotApplicable')
+        ->and($settings->get($chargerId, 'UnlockConnectorOnEVSideDisconnect'))->toBe('false');
 
     unset($settings, $database);
     foreach ([$databasePath, $databasePath . '-wal', $databasePath . '-shm'] as $path) {

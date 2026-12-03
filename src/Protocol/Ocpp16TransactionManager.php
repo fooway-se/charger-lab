@@ -7,6 +7,7 @@ namespace ChargerEmulator\Protocol;
 use ChargerEmulator\Domain\OutletMap;
 use ChargerEmulator\Domain\MeterMeasurands;
 use ChargerEmulator\Domain\SimulatedMeter;
+use ChargerEmulator\Domain\ClockAlignedMeterValueSchedule;
 use ChargerEmulator\Storage\AvailabilityRepository;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\DeviceModelSettingsRepository;
@@ -22,6 +23,9 @@ final class Ocpp16TransactionManager
     private const SIMULATED_SESSION_ENERGY_WH = 1000;
 
     private const PERIODIC_ENERGY_WH = 100;
+
+    /** @var array<int, array{interval:int,next_at:int}> */
+    private array $clockAlignedSchedules = [];
 
     /** @var Closure(int, string, array<string, mixed>): array<string, mixed> */
     private readonly Closure $request;
@@ -71,7 +75,7 @@ final class Ocpp16TransactionManager
                 throw new RuntimeException('The remote-start transaction could not be reloaded.');
             }
 
-            return $this->startTransaction($chargerId, $session);
+            return $this->startTransaction($chargerId, $session, requestRemoteAuthorization: true);
         }
         if ($session !== null && $session['authorization_pending']) {
             $transactionId = $session['transaction_id'];
@@ -466,6 +470,89 @@ final class Ocpp16TransactionManager
         return false;
     }
 
+    public function sendClockAlignedMeterValues(int $chargerId): bool
+    {
+        $interval = $this->deviceModelSettings->getInteger($chargerId, 'Interval', 0, 0);
+        $measurands = MeterMeasurands::parse($this->deviceModelSettings->get($chargerId, 'Measurands') ?? '') ?? [];
+        if ($interval < 1 || $measurands === []) {
+            unset($this->clockAlignedSchedules[$chargerId]);
+
+            return false;
+        }
+
+        $now = time();
+        $schedule = new ClockAlignedMeterValueSchedule();
+        if (!isset($this->clockAlignedSchedules[$chargerId])
+            || $this->clockAlignedSchedules[$chargerId]['interval'] !== $interval) {
+            $this->clockAlignedSchedules[$chargerId] = [
+                'interval' => $interval,
+                'next_at' => $schedule->nextSampleAt($interval, $now) ?? PHP_INT_MAX,
+            ];
+
+            return false;
+        }
+
+        $sampleTimestamp = $this->clockAlignedSchedules[$chargerId]['next_at'];
+        if ($now < $sampleTimestamp) {
+            return false;
+        }
+        $this->clockAlignedSchedules[$chargerId]['next_at'] = $schedule->nextSampleAt($interval, $sampleTimestamp) ?? PHP_INT_MAX;
+
+        $sampledAt = gmdate(DATE_ATOM, $sampleTimestamp);
+        $sessions = $this->outletSessions->allForCharger($chargerId);
+        $stationMeterWh = 0;
+        $stationPowerW = 0;
+        $activeSamples = [];
+        foreach ($sessions as $session) {
+            $meterWh = $session['meter_wh'];
+            $transactionId = $session['transaction_id'];
+            if ($session['connector_status'] !== 'Occupied' || !is_string($transactionId)
+                || !ctype_digit($transactionId) || $session['id_token'] === null
+                || $session['remote_start_pending'] || $session['authorization_pending']) {
+                $stationMeterWh += $meterWh;
+
+                continue;
+            }
+
+            $powerW = SimulatedMeter::powerForOutlet($session);
+            $meterWh += $powerW > 0 ? self::PERIODIC_ENERGY_WH : 0;
+            $stationPowerW += $powerW;
+            $stationMeterWh += $meterWh;
+            $activeSamples[] = [$session, $transactionId, $meterWh, $powerW];
+        }
+
+        ($this->request)($chargerId, 'MeterValues', [
+            'connectorId' => 0,
+            'meterValue' => $this->ocpp16MeterValues($this->meterValueReporter->value(
+                $stationMeterWh,
+                'Sample.Clock',
+                $sampledAt,
+                $measurands,
+                $stationPowerW,
+            )),
+        ]);
+
+        foreach ($activeSamples as [$session, $transactionId, $meterWh, $powerW]) {
+            $meterValues = $this->meterValueReporter->value($meterWh, 'Sample.Clock', $sampledAt, $measurands, $powerW);
+            ($this->request)($chargerId, 'MeterValues', [
+                'connectorId' => $this->ocpp16ConnectorId($chargerId, $session['evse_id'], $session['connector_id']),
+                'transactionId' => (int) $transactionId,
+                'meterValue' => $this->ocpp16MeterValues($meterValues),
+            ]);
+            $this->outletSessions->recordMeterSample(
+                $chargerId,
+                $session['evse_id'],
+                $session['connector_id'],
+                $transactionId,
+                $meterWh,
+                $session['seq_no'] + 1,
+                $sampledAt,
+            );
+        }
+
+        return true;
+    }
+
     public function sendTriggeredMeterValues(int $chargerId, ?int $requestedConnectorId): bool
     {
         $measurands = MeterMeasurands::parse($this->deviceModelSettings->get($chargerId, 'Measurands') ?? '');
@@ -529,12 +616,29 @@ final class Ocpp16TransactionManager
         ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Unavailable');
     }
 
-    private function startTransaction(int $chargerId, array $session): array
+    private function startTransaction(int $chargerId, array $session, bool $requestRemoteAuthorization = false): array
     {
         $pendingTransactionId = $session['transaction_id'];
         $idTag = $session['id_token'];
         if (!is_string($pendingTransactionId) || !is_string($idTag)) {
             throw new RuntimeException('The OCPP 1.6 transaction is missing its pending ID or authorized tag.');
+        }
+
+        if ($requestRemoteAuthorization
+            && $this->deviceModelSettings->get($chargerId, 'AuthorizeRemoteTxRequests') === 'true') {
+            $authorization = ($this->request)($chargerId, 'Authorize', ['idTag' => $idTag]);
+            if (($authorization['idTagInfo']['status'] ?? null) !== 'Accepted') {
+                $this->outletSessions->clearToken(
+                    $chargerId,
+                    $session['evse_id'],
+                    $session['connector_id'],
+                    $pendingTransactionId,
+                    $session['seq_no'] + 1,
+                );
+                ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Occupied');
+
+                return ['status' => 'Rejected'];
+            }
         }
 
         $result = ($this->request)($chargerId, 'StartTransaction', [

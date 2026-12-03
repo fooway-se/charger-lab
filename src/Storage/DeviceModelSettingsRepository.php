@@ -17,6 +17,8 @@ final class DeviceModelSettingsRepository
         'AllowNewSessionsPendingFirmwareUpdate' => 'false',
         'AlignedTxEndedInterval' => '0',
         'AlignedTxEndedMeasurands' => 'Energy.Active.Import.Register,Power.Active.Import',
+        'AuthorizeRemoteTxRequests' => 'false',
+        'ConnectorPhaseRotation' => 'NotApplicable',
         'Interval' => '0',
         'Measurands' => 'Energy.Active.Import.Register,Power.Active.Import',
         'SendDuringIdle' => 'false',
@@ -25,6 +27,8 @@ final class DeviceModelSettingsRepository
         'TxStartedMeasurands' => 'Energy.Active.Import.Register,Power.Active.Import',
         'TxEndedMeasurands' => 'Energy.Active.Import.Register,Power.Active.Import',
         'TxEndedInterval' => '0',
+        'Ocpp16TransactionMessageAttempts' => '3',
+        'Ocpp16TransactionMessageRetryInterval' => '60',
         'MessageAttemptsTransactionEvent' => '3',
         'MessageAttemptIntervalTransactionEvent' => '60',
         'LocalAuthorizeOffline' => 'false',
@@ -41,6 +45,7 @@ final class DeviceModelSettingsRepository
         'EVConnectionTimeOut' => '30',
         'StopTxOnEVSideDisconnect' => 'true',
         'StopTxOnInvalidId' => 'false',
+        'UnlockConnectorOnEVSideDisconnect' => 'true',
         'TimeSource' => 'Heartbeat,RealTimeClock',
     ];
 

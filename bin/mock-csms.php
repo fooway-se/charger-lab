@@ -423,6 +423,11 @@ function sendOcpp16ConfigurationScenario($client, string $bootCallId): void
     $requests = [
         [
             'GetConfiguration',
+            [],
+            'OCPP 1.6 GetConfiguration all Core keys response',
+        ],
+        [
+            'GetConfiguration',
             ['key' => ['HeartbeatInterval', 'ConnectionTimeOut', 'NumberOfConnectors', 'SupportedFeatureProfiles', 'UnknownCoreKey']],
             'OCPP 1.6 GetConfiguration station response',
         ],

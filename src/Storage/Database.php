@@ -515,7 +515,9 @@ final class Database
             && str_contains((string) $schema, "'OfflineThreshold'")
             && str_contains((string) $schema, "'OrganizationName'")
             && str_contains((string) $schema, "'AlignedTxEndedInterval'")
-            && str_contains((string) $schema, "'AllowNewSessionsPendingFirmwareUpdate'")) {
+            && str_contains((string) $schema, "'AllowNewSessionsPendingFirmwareUpdate'")
+            && str_contains((string) $schema, "'AuthorizeRemoteTxRequests'")
+            && str_contains((string) $schema, "'Ocpp16TransactionMessageRetryInterval'")) {
             return;
         }
 
@@ -526,7 +528,7 @@ final class Database
         $pdo->exec(<<<'SQL'
             CREATE TABLE IF NOT EXISTS device_model_setting (
                 charger_id INTEGER NOT NULL REFERENCES charger(id) ON DELETE CASCADE,
-                variable TEXT NOT NULL CHECK (variable IN ('ActiveNetworkProfile', 'AllowNewSessionsPendingFirmwareUpdate', 'AlignedTxEndedInterval', 'AlignedTxEndedMeasurands', 'EVConnectionTimeOut', 'HeartbeatInterval', 'Interval', 'LocalAuthorizeOffline', 'LocalPreAuthorize', 'Measurands', 'MessageAttemptsTransactionEvent', 'MessageAttemptIntervalTransactionEvent', 'NetworkConfigurationPriority', 'NetworkProfileConnectionAttempts', 'OfflineThreshold', 'OrganizationName', 'ResetRetries', 'RetryBackOffWaitMinimum', 'RetryBackOffRandomRange', 'RetryBackOffRepeatTimes', 'SendDuringIdle', 'StopTxOnEVSideDisconnect', 'StopTxOnInvalidId', 'TimeSource', 'TxEndedInterval', 'TxEndedMeasurands', 'TxStartedMeasurands', 'TxUpdatedInterval', 'TxUpdatedMeasurands')),
+                variable TEXT NOT NULL CHECK (variable IN ('ActiveNetworkProfile', 'AllowNewSessionsPendingFirmwareUpdate', 'AlignedTxEndedInterval', 'AlignedTxEndedMeasurands', 'AuthorizeRemoteTxRequests', 'ConnectorPhaseRotation', 'EVConnectionTimeOut', 'HeartbeatInterval', 'Interval', 'LocalAuthorizeOffline', 'LocalPreAuthorize', 'Measurands', 'MessageAttemptsTransactionEvent', 'MessageAttemptIntervalTransactionEvent', 'NetworkConfigurationPriority', 'NetworkProfileConnectionAttempts', 'OfflineThreshold', 'Ocpp16TransactionMessageAttempts', 'Ocpp16TransactionMessageRetryInterval', 'OrganizationName', 'ResetRetries', 'RetryBackOffWaitMinimum', 'RetryBackOffRandomRange', 'RetryBackOffRepeatTimes', 'SendDuringIdle', 'StopTxOnEVSideDisconnect', 'StopTxOnInvalidId', 'TimeSource', 'TxEndedInterval', 'TxEndedMeasurands', 'TxStartedMeasurands', 'TxUpdatedInterval', 'TxUpdatedMeasurands', 'UnlockConnectorOnEVSideDisconnect')),
                 value TEXT NOT NULL,
                 PRIMARY KEY (charger_id, variable)
             )

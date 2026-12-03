@@ -29,6 +29,52 @@ it('returns requested OCPP 1.6 configuration and reports unsupported keys', func
     ]);
 });
 
+it('returns every required OCPP 1.6 Core configuration key', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $handler = new Ocpp16ConfigurationRequestHandler(
+        new DeviceModelSettingsRepository($database),
+        $chargerId,
+        1,
+    );
+
+    $configuration = $handler->getConfiguration([])['configurationKey'];
+    $keys = array_column($configuration, 'key');
+
+    expect($keys)->toContain(
+        'AuthorizeRemoteTxRequests',
+        'ClockAlignedDataInterval',
+        'ConnectionTimeOut',
+        'ConnectorPhaseRotation',
+        'GetConfigurationMaxKeys',
+        'HeartbeatInterval',
+        'LocalAuthorizeOffline',
+        'LocalPreAuthorize',
+        'MeterValuesAlignedData',
+        'MeterValuesSampledData',
+        'MeterValueSampleInterval',
+        'NumberOfConnectors',
+        'ResetRetries',
+        'StopTransactionOnEVSideDisconnect',
+        'StopTransactionOnInvalidId',
+        'StopTxnAlignedData',
+        'StopTxnSampledData',
+        'SupportedFeatureProfiles',
+        'TransactionMessageAttempts',
+        'TransactionMessageRetryInterval',
+        'UnlockConnectorOnEVSideDisconnect',
+    )->and($keys)->toHaveCount(21)
+        ->and(count(array_unique($keys)))->toBe(21)
+        ->and(array_column($configuration, 'readonly', 'key'))->toMatchArray([
+        'GetConfigurationMaxKeys' => true,
+        'NumberOfConnectors' => true,
+        'SupportedFeatureProfiles' => true,
+        'HeartbeatInterval' => false,
+        'LocalAuthorizeOffline' => false,
+        'UnlockConnectorOnEVSideDisconnect' => false,
+    ]);
+});
+
 it('changes supported OCPP 1.6 settings and rejects read-only, invalid and unsupported keys', function (): void {
     $database = Database::connect(':memory:');
     $chargerId = (new ChargerRepository($database))->createDefault();
@@ -47,4 +93,53 @@ it('changes supported OCPP 1.6 settings and rejects read-only, invalid and unsup
         ->toBe(['status' => 'Rejected'])
         ->and($handler->changeConfiguration(['key' => 'UnsupportedKey', 'value' => '1']))
         ->toBe(['status' => 'NotSupported']);
+});
+
+it('maps every writable OCPP 1.6 Core key to a persisted station setting', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $settings = new DeviceModelSettingsRepository($database);
+    $handler = new Ocpp16ConfigurationRequestHandler($settings, $chargerId, 1);
+    $changes = [
+        'AuthorizeRemoteTxRequests' => ['true', 'AuthorizeRemoteTxRequests'],
+        'ClockAlignedDataInterval' => ['60', 'Interval'],
+        'ConnectionTimeOut' => ['45', 'EVConnectionTimeOut'],
+        'ConnectorPhaseRotation' => ['NotApplicable', 'ConnectorPhaseRotation'],
+        'HeartbeatInterval' => ['45', 'HeartbeatInterval'],
+        'LocalAuthorizeOffline' => ['true', 'LocalAuthorizeOffline'],
+        'LocalPreAuthorize' => ['true', 'LocalPreAuthorize'],
+        'MeterValuesAlignedData' => ['Power.Active.Import', 'Measurands'],
+        'MeterValuesSampledData' => ['Energy.Active.Import.Register', 'TxUpdatedMeasurands'],
+        'MeterValueSampleInterval' => ['10', 'TxUpdatedInterval'],
+        'ResetRetries' => ['4', 'ResetRetries'],
+        'StopTransactionOnEVSideDisconnect' => ['false', 'StopTxOnEVSideDisconnect'],
+        'StopTransactionOnInvalidId' => ['true', 'StopTxOnInvalidId'],
+        'StopTxnAlignedData' => ['', 'AlignedTxEndedMeasurands'],
+        'StopTxnSampledData' => ['Power.Active.Import', 'TxEndedMeasurands'],
+        'TransactionMessageAttempts' => ['5', 'Ocpp16TransactionMessageAttempts'],
+        'TransactionMessageRetryInterval' => ['15', 'Ocpp16TransactionMessageRetryInterval'],
+        'UnlockConnectorOnEVSideDisconnect' => ['false', 'UnlockConnectorOnEVSideDisconnect'],
+    ];
+
+    foreach ($changes as $key => [$value, $setting]) {
+        expect($handler->changeConfiguration(['key' => $key, 'value' => $value]))
+            ->toBe(['status' => 'Accepted'])
+            ->and($settings->get($chargerId, $setting))->toBe($value);
+    }
+});
+
+it('rejects invalid core configuration values without changing saved settings', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $settings = new DeviceModelSettingsRepository($database);
+    $handler = new Ocpp16ConfigurationRequestHandler($settings, $chargerId, 1);
+
+    expect($handler->changeConfiguration(['key' => 'ClockAlignedDataInterval', 'value' => '-1']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'LocalPreAuthorize', 'value' => 'yes']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'ConnectorPhaseRotation', 'value' => 'sideways']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($settings->get($chargerId, 'Interval'))->toBe('0')
+        ->and($settings->get($chargerId, 'LocalPreAuthorize'))->toBe('false');
 });
