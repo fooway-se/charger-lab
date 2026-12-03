@@ -1,8 +1,8 @@
 # Charger Lab
 
-Charger Lab is a local OCPP 2.0.1 Charging Station emulator for developing and testing Charging Station Management Systems (CSMSs). It includes a browser test bench and a mock CSMS for trying the basic flow. It is not a physical charger, production service, or OCA-certified implementation.
+Charger Lab is a local OCPP Charging Station emulator for developing and testing Charging Station Management Systems (CSMSs). Each charger can use OCPP 2.0.1 or OCPP 1.6J. It includes a browser test bench and a mock CSMS for trying common flows. It is not a physical charger, production service, or OCA-certified implementation.
 
-![Station simulator with OCPP 2.0.1 badge, connected charger, outlet controls, RFID panel, and OCPP message log](docs/images/charger-lab-test-bench.webp)
+![Station simulator with connected charger, outlet controls, RFID panel, and OCPP message log](docs/images/charger-lab-test-bench.webp)
 
 ## Install and run
 
@@ -25,7 +25,9 @@ To stop the containers, press **Ctrl+C** or run `docker compose down` in another
 
 In **Setup**, edit a charger's station identity, CSMS endpoint, password, station details, and outlet layout. The endpoint is the OCPP-J URL without the station identity; Charger Lab appends each charger's percent-encoded identity when it connects. `ws://` and `wss://` endpoints using the `ocpp2.0.1` subprotocol are supported.
 
-Use **Test CSMS connection** to check the WebSocket handshake, TLS, Basic Authentication, and OCPP subprotocol. This check does not send `BootNotification`. Use **Connect & Boot** to start the OCPP session. In the test bench, simulate plugging in a vehicle, present an RFID token, suspend or resume charging, unplug, and inspect the message log. Add multiple charger cards to exercise more than one station.
+Use **Test CSMS connection** to check the WebSocket handshake, TLS, Basic Authentication, and the selected OCPP subprotocol. OCPP 2.0.1 and OCPP 1.6J are selected per charger. This check does not send `BootNotification`. Use **Connect & Boot** to start the OCPP session. In the test bench, simulate plugging in a vehicle, present an RFID token, suspend or resume charging, unplug, and inspect the message log. Add multiple charger cards to exercise more than one station.
+
+The bundled mock CSMS negotiates either version for each WebSocket session, so OCPP 2.0.1 and OCPP 1.6J chargers can use the same test endpoint.
 
 The outlet layout supports 1–16 outlets:
 
@@ -75,15 +77,16 @@ Local `.env` and `.env.*` files are excluded from the Docker build context so th
 
 ## Implemented OCPP coverage
 
-Charger Lab targets the OCPP 2.0.1 Core profile. The current implementation covers these areas:
+Select OCPP 2.0.1 or OCPP 1.6J on each charger. The current implementation covers these areas:
 
-- WebSocket boot, heartbeat, reconnect, TLS, and Basic Authentication.
-- Local RFID authorization, remote start/stop, TransactionEvents, transaction status, and retry/offline delivery.
-- Selected Device Model reads/writes and reports, network profiles, availability, reset, and TriggerMessage behavior.
-- Simulated sampled and clock-aligned meter values.
-- Simulated secure firmware-update and certificate-management flows, plus diagnostic and security log uploads.
+- For both versions: WebSocket boot, heartbeat, reconnect, TLS, and Basic Authentication.
+- For OCPP 1.6J: local RFID authorization, `StartTransaction`/`StopTransaction`, remote start/stop, reset, availability and unlock requests, triggered and periodic meter values.
+- For OCPP 2.0.1: local RFID authorization, remote start/stop, `TransactionEvent`, transaction status, and retry/offline delivery.
+- For OCPP 2.0.1: selected Device Model reads/writes and reports, network profiles, availability, reset, and TriggerMessage behavior.
+- For OCPP 2.0.1: simulated sampled and clock-aligned meter values.
+- For OCPP 2.0.1: simulated firmware-update and certificate-management flows, plus diagnostic and security log uploads.
 
-This is a **subset implementation**, not a claim that every mandatory or conditional Core behavior has been implemented or passed. Charger Lab simulates station behavior and meter readings; it does not control or measure real charging hardware. Some OCPP actions and Device Model variables are unsupported.
+This is a **subset implementation**, not a claim that every mandatory or conditional behavior has been implemented or passed. Charger Lab simulates station behavior and meter readings; it does not control or measure real charging hardware. Some OCPP actions and configuration variables are unsupported. The conformance notes linked below cover OCPP 2.0.1 only.
 
 ## Conformance status
 

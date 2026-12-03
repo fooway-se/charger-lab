@@ -54,3 +54,12 @@ it('exposes protocol selection in the charger settings form', function (): void 
         ->toContain('value="ocpp2.0.1"')
         ->toContain('value="ocpp1.6"');
 });
+
+it('labels Charger Lab as supporting both configured OCPP protocols', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+
+    expect(!is_string($html))->toBeFalse()
+        ->and($html)->toContain('<title>Charger Lab · OCPP-J station simulator</title>')
+        ->and($html)->toContain('OCPP-J · 2.0.1 + 1.6J')
+        ->and($html)->not->toContain('OCPP 2.0.1 · CORE PROFILE');
+});
