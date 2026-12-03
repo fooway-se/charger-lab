@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ChargerEmulator\Protocol;
 
 use ChargerEmulator\Domain\OutletMap;
+use ChargerEmulator\Domain\MeterMeasurands;
+use ChargerEmulator\Domain\SimulatedMeter;
 use ChargerEmulator\Storage\AvailabilityRepository;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\DeviceModelSettingsRepository;
@@ -18,6 +20,8 @@ use RuntimeException;
 final class Ocpp16TransactionManager
 {
     private const SIMULATED_SESSION_ENERGY_WH = 1000;
+
+    private const PERIODIC_ENERGY_WH = 100;
 
     /** @var Closure(int, string, array<string, mixed>): array<string, mixed> */
     private readonly Closure $request;
@@ -393,6 +397,73 @@ final class Ocpp16TransactionManager
         ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Available');
 
         return true;
+    }
+
+    public function sendPeriodicMeterValues(int $chargerId): bool
+    {
+        $interval = $this->deviceModelSettings->getInteger($chargerId, 'TxUpdatedInterval', 0, 0);
+        $measurands = MeterMeasurands::parse($this->deviceModelSettings->get($chargerId, 'TxUpdatedMeasurands') ?? '') ?? [];
+        if ($interval < 1 || $measurands === []) {
+            return false;
+        }
+
+        foreach ($this->outletSessions->allForCharger($chargerId) as $session) {
+            $transactionId = $session['transaction_id'];
+            if ($session['connector_status'] !== 'Occupied' || !is_string($transactionId)
+                || !ctype_digit($transactionId) || $session['id_token'] === null
+                || $session['stop_reason'] !== null || $session['remote_start_pending']
+                || $session['authorization_pending']) {
+                continue;
+            }
+            $lastSampleAt = $session['meter_updated_at'] === null
+                ? false
+                : strtotime($session['meter_updated_at']);
+            if ($lastSampleAt !== false && time() < $lastSampleAt + $interval) {
+                continue;
+            }
+
+            $sampledAt = gmdate(DATE_ATOM);
+            $powerW = SimulatedMeter::powerForOutlet($session);
+            $meterWh = $session['meter_wh'] + ($powerW > 0 ? self::PERIODIC_ENERGY_WH : 0);
+            $meterValues = $this->meterValueReporter->value(
+                $meterWh,
+                'Sample.Periodic',
+                $sampledAt,
+                $measurands,
+                $powerW,
+            );
+            foreach ($meterValues as &$meterValue) {
+                foreach ($meterValue['sampledValue'] as &$sample) {
+                    $unit = $sample['unitOfMeasure']['unit'] ?? null;
+                    unset($sample['unitOfMeasure']);
+                    $sample['value'] = (string) $sample['value'];
+                    if (is_string($unit)) {
+                        $sample['unit'] = $unit;
+                    }
+                }
+                unset($sample);
+            }
+            unset($meterValue);
+
+            ($this->request)($chargerId, 'MeterValues', [
+                'connectorId' => $this->ocpp16ConnectorId($chargerId, $session['evse_id'], $session['connector_id']),
+                'transactionId' => (int) $transactionId,
+                'meterValue' => $meterValues,
+            ]);
+            $this->outletSessions->recordMeterSample(
+                $chargerId,
+                $session['evse_id'],
+                $session['connector_id'],
+                $transactionId,
+                $meterWh,
+                $session['seq_no'] + 1,
+                $sampledAt,
+            );
+
+            return true;
+        }
+
+        return false;
     }
 
     private function startTransaction(int $chargerId, array $session): array

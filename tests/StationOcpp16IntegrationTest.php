@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use ChargerEmulator\Storage\Database;
+use ChargerEmulator\Storage\DeviceModelSettingsRepository;
+
 it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', function (): void {
     $GLOBALS['testProcesses'] = [];
     $directory = sys_get_temp_dir() . '/charger-ocpp16-boot-' . bin2hex(random_bytes(6));
@@ -107,6 +110,27 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         $authorizeResponse = is_string($authorizeBody) ? json_decode($authorizeBody, true, flags: JSON_THROW_ON_ERROR) : [];
         expect(!str_contains($authorizeHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 CSMS should authorize the RFID tag.')
             ->and($authorizeResponse['result']['idTagInfo']['status'] ?? null)->toBe('Accepted');
+
+        $settingsDatabase = Database::connect($databasePath);
+        $meterSettings = new DeviceModelSettingsRepository($settingsDatabase);
+        $meterSettings->set($chargerId, 'TxUpdatedInterval', '1');
+        $meterSettings->set($chargerId, 'TxUpdatedMeasurands', 'Energy.Active.Import.Register');
+        unset($meterSettings, $settingsDatabase);
+        $periodicMeterDeadline = microtime(true) + 2.5;
+        do {
+            [$meterStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $meterState = is_string($meterStateBody) ? json_decode($meterStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $meterMessages = array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($meterState['chargers'][0]['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+            );
+            $periodicMeterCalls = array_values(array_filter($meterMessages, static fn (array $message): bool => ($message[2] ?? null) === 'MeterValues'));
+            if (count($periodicMeterCalls) >= 2) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $periodicMeterDeadline);
+        expect(count($periodicMeterCalls))->toBeGreaterThanOrEqual(2, 'The OCPP 1.6 transaction should send periodic MeterValues.');
 
         [, $unplugHeaders] = request(
             "http://127.0.0.1:{$appPort}/api/outlet/unplug",

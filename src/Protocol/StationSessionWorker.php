@@ -491,6 +491,9 @@ final class StationSessionWorker
                         || $this->ocpp16Transactions->expireAuthorizationFirstStart($chargerId)) {
                         return true;
                     }
+                    if ($this->ocpp16Transactions->sendPeriodicMeterValues($chargerId)) {
+                        return true;
+                    }
                 } else {
                     if ($this->outletTransactions->expireRemoteStart($chargerId) || $this->outletTransactions->expireAuthorizationFirstStart($chargerId)) {
                         return true;
