@@ -145,6 +145,34 @@ final class OutletSessionRepository
         }
     }
 
+    public function replacePendingTransactionId(
+        int $chargerId,
+        int $evseId,
+        int $connectorId,
+        string $pendingTransactionId,
+        int $transactionId,
+        string $idTag,
+    ): void {
+        $statement = $this->database->prepare(<<<'SQL'
+            UPDATE outlet_session
+            SET transaction_id = :transaction_id, id_token = :id_tag, meter_updated_at = :meter_updated_at
+            WHERE charger_id = :charger_id AND evse_id = :evse_id AND connector_id = :connector_id
+                AND connector_status = 'Occupied' AND transaction_id = :pending_transaction_id AND id_token IS NULL
+            SQL);
+        $statement->execute([
+            'transaction_id' => (string) $transactionId,
+            'id_tag' => $idTag,
+            'meter_updated_at' => gmdate(DATE_ATOM),
+            'charger_id' => $chargerId,
+            'evse_id' => $evseId,
+            'connector_id' => $connectorId,
+            'pending_transaction_id' => $pendingTransactionId,
+        ]);
+        if ($statement->rowCount() !== 1) {
+            throw new RuntimeException('The pending OCPP 1.6 transaction changed before its CSMS transaction ID was saved.');
+        }
+    }
+
     public function beginRemoteStart(int $chargerId, int $evseId, int $connectorId, string $transactionId, string $idToken, string $deadline): void
     {
         $statement = $this->database->prepare(<<<'SQL'
