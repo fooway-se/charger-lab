@@ -1639,10 +1639,8 @@ final class StationSessionWorker
     private function sendPendingLogStatusNotifications(int $chargerId): bool
     {
         $sent = false;
-        $charger = $this->chargers->get($chargerId);
-        $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
         while (($notification = $this->logRetrievals->takeNextNotification($chargerId)) !== null) {
-            if ($isOcpp16) {
+            if (!array_key_exists('requestId', $notification)) {
                 $status = $notification['status'] === 'UploadFailure' ? 'UploadFailed' : $notification['status'];
                 $this->createOcppClient($chargerId)->request('DiagnosticsStatusNotification', ['status' => $status]);
             } else {

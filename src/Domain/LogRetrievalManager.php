@@ -34,7 +34,7 @@ final class LogRetrievalManager
         $requestId = (int) $payload['requestId'];
         $previousJob = $this->jobs[$chargerId] ?? null;
         if (is_array($previousJob)) {
-            $this->notifications[$chargerId][] = ['requestId' => $previousJob['request_id'], 'status' => 'AcceptedCanceled'];
+            $this->notifications[$chargerId][] = $this->notificationForJob($previousJob, 'AcceptedCanceled');
             $response['status'] = 'AcceptedCanceled';
         }
 
@@ -51,7 +51,7 @@ final class LogRetrievalManager
         ));
         $this->jobs[$chargerId] = [
             'request_id' => $requestId,
-            'protocol' => 'ocpp2.0.1',
+            'status_notification_action' => 'LogStatusNotification',
             'remote_location' => $this->uploadLocationResolver->resolve($log['remoteLocation'], $csmsUrl),
             'filename' => $response['filename'],
             'contents' => $contents . ($contents === '' ? '' : "\n"),
@@ -91,7 +91,7 @@ final class LogRetrievalManager
         ));
         $this->jobs[$chargerId] = [
             'request_id' => $sequence,
-            'protocol' => 'ocpp1.6',
+            'status_notification_action' => 'DiagnosticsStatusNotification',
             'remote_location' => $this->uploadLocationResolver->resolve($payload['location'], $csmsUrl),
             'filename' => $filename,
             'contents' => $contents . ($contents === '' ? '' : "\n"),
@@ -107,22 +107,22 @@ final class LogRetrievalManager
     public function diagnosticsResponseSent(int $chargerId, string $filename): void
     {
         $job = $this->jobs[$chargerId] ?? null;
-        if (!is_array($job) || $job['protocol'] !== 'ocpp1.6' || $job['filename'] !== $filename) {
+        if (!is_array($job) || $job['status_notification_action'] !== 'DiagnosticsStatusNotification' || $job['filename'] !== $filename) {
             return;
         }
 
-        $this->notifications[$chargerId][] = ['requestId' => $job['request_id'], 'status' => 'Uploading'];
+        $this->notifications[$chargerId][] = $this->notificationForJob($job, 'Uploading');
         $this->jobs[$chargerId]['next_attempt_at'] = microtime(true);
     }
 
     public function acceptedResponse(int $chargerId, int $requestId): void
     {
         $job = $this->jobs[$chargerId] ?? null;
-        if (!is_array($job) || $job['protocol'] !== 'ocpp2.0.1' || $job['request_id'] !== $requestId) {
+        if (!is_array($job) || $job['status_notification_action'] !== 'LogStatusNotification' || $job['request_id'] !== $requestId) {
             return;
         }
 
-        $this->notifications[$chargerId][] = ['requestId' => $requestId, 'status' => 'Uploading'];
+        $this->notifications[$chargerId][] = $this->notificationForJob($job, 'Uploading');
         $this->jobs[$chargerId]['next_attempt_at'] = microtime(true);
     }
 
@@ -145,7 +145,7 @@ final class LogRetrievalManager
         $this->jobs[$chargerId]['attempts']++;
         $uploaded = $this->uploader->upload($job['remote_location'], $job['filename'], $job['contents']);
         if ($uploaded) {
-            $this->notifications[$chargerId][] = ['requestId' => $job['request_id'], 'status' => 'Uploaded'];
+            $this->notifications[$chargerId][] = $this->notificationForJob($job, 'Uploaded');
             unset($this->jobs[$chargerId]);
 
             return true;
@@ -157,10 +157,19 @@ final class LogRetrievalManager
             return true;
         }
 
-        $this->notifications[$chargerId][] = ['requestId' => $job['request_id'], 'status' => 'UploadFailure'];
+        $this->notifications[$chargerId][] = $this->notificationForJob($job, 'UploadFailure');
         unset($this->jobs[$chargerId]);
 
         return true;
+    }
+
+    private function notificationForJob(array $job, string $status): array
+    {
+        if ($job['status_notification_action'] === 'DiagnosticsStatusNotification') {
+            return ['status' => $status];
+        }
+
+        return ['requestId' => $job['request_id'], 'status' => $status];
     }
 
     private function validDiagnosticsLocation(mixed $location): bool

@@ -249,7 +249,7 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         : null;
     $result = [];
     $supportedActions = $ocpp16
-        ? ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'StartTransaction', 'StopTransaction', 'DiagnosticsStatusNotification']
+        ? ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'StartTransaction', 'StopTransaction', 'DiagnosticsStatusNotification', 'LogStatusNotification']
         : ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'TransactionEvent', 'SecurityEventNotification', 'FirmwareStatusNotification'];
     if (!in_array($action, $supportedActions, true)) {
         $replyFrame = [4, $call[1], 'NotImplemented', 'Unsupported action: ' . (string) $action, new stdClass()];
@@ -274,6 +274,7 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
             'StartTransaction' => ['transactionId' => $session->nextOcpp16TransactionId++, 'idTagInfo' => ['status' => 'Accepted']],
             'StopTransaction' => new stdClass(),
             'DiagnosticsStatusNotification' => new stdClass(),
+            'LogStatusNotification' => new stdClass(),
             'TransactionEvent' => stationCallResult('TransactionEvent', $call[3] ?? []),
             'SecurityEventNotification' => new stdClass(),
             'FirmwareStatusNotification' => new stdClass(),
@@ -299,6 +300,9 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
     }
     if ($ocpp16 && $action === 'DiagnosticsStatusNotification') {
         fwrite(STDOUT, 'DiagnosticsStatusNotification CALL: ' . $payload . "\n");
+    }
+    if ($ocpp16 && $action === 'LogStatusNotification') {
+        fwrite(STDOUT, 'LogStatusNotification CALL: ' . $payload . "\n");
     }
     if (getenv('MOCK_CSMS_FRAGMENT_RESPONSE') === '1') {
         $splitAt = max(1, intdiv(strlen($reply), 2));
@@ -331,6 +335,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
 
     if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_DIAGNOSTICS') === '1') {
         sendOcpp16DiagnosticsScenario($client, $call[1]);
+    }
+
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_SECURITY_LOG') === '1') {
+        sendOcpp16SecurityLogScenario($client, $call[1]);
     }
 
     if ($ocpp16 && $action === 'StartTransaction'
@@ -499,6 +507,22 @@ function sendOcpp16DiagnosticsScenario($client, string $bootCallId): void
     ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     writeFrame($client, 0x1, $call);
     waitForStationResponse($client, $messageId, 'OCPP 1.6 GetDiagnostics station response');
+}
+
+function sendOcpp16SecurityLogScenario($client, string $bootCallId): void
+{
+    $location = getenv('MOCK_CSMS_OCPP16_SECURITY_LOG_LOCATION') ?: 'http://127.0.0.1:8080/security/';
+    sendGetLogRequest($client, $bootCallId, [
+        'requestId' => 9301,
+        'logType' => 'SecurityLog',
+        'log' => ['remoteLocation' => $location],
+        'retries' => 0,
+        'retryInterval' => 0,
+        'waitForStatuses' => [
+            ['requestId' => 9301, 'status' => 'Uploading'],
+            ['requestId' => 9301, 'status' => 'Uploaded'],
+        ],
+    ]);
 }
 
 function nextBasicAuthConnectionNumber(): int

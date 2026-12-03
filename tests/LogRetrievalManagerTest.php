@@ -71,9 +71,9 @@ it('answers an OCPP 1.6 GetDiagnostics request with a filename and reports uploa
     $manager->diagnosticsResponseSent($chargerId, $filename);
 
     expect($filename)->toBeString()->not->toBe('')
-        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'Uploading'])
+        ->and($manager->takeNextNotification($chargerId))->toBe(['status' => 'Uploading'])
         ->and($manager->uploadWhenDue($chargerId))->toBeTrue()
-        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'Uploaded'])
+        ->and($manager->takeNextNotification($chargerId))->toBe(['status' => 'Uploaded'])
         ->and($uploader->uploads[0]['remoteLocation'])->toBe('http://ocpp-gateway:8080/logs/')
         ->and($uploader->uploads[0]['contents'])->toContain('Heartbeat');
 })->group('unit');
@@ -88,7 +88,7 @@ it('reports a failed OCPP 1.6 diagnostics upload after the configured retries', 
     $manager->takeNextNotification($chargerId);
 
     expect($manager->uploadWhenDue($chargerId))->toBeTrue()
-        ->and($manager->takeNextNotification($chargerId))->toBe(['requestId' => 1, 'status' => 'UploadFailure'])
+        ->and($manager->takeNextNotification($chargerId))->toBe(['status' => 'UploadFailure'])
         ->and($uploader->uploads[0]['remoteLocation'])->toBe('ftp://127.0.0.1:21/files/failedLocation');
 })->group('unit');
 
