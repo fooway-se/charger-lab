@@ -80,7 +80,7 @@ Local `.env` and `.env.*` files are excluded from the Docker build context so th
 Select OCPP 2.0.1 or OCPP 1.6J on each charger. The current implementation covers these areas:
 
 - For both versions: WebSocket boot, heartbeat, reconnect, TLS, and Basic Authentication.
-- For OCPP 1.6J: local RFID authorization, `StartTransaction`/`StopTransaction`, remote start/stop, reset, availability and unlock requests, triggered and periodic meter values.
+- For OCPP 1.6J: local RFID authorization, `StartTransaction`/`StopTransaction`, remote start/stop, reset, availability and unlock requests, triggered and periodic meter values, and `GetConfiguration`/`ChangeConfiguration` for modeled settings.
 - For OCPP 2.0.1: local RFID authorization, remote start/stop, `TransactionEvent`, transaction status, and retry/offline delivery.
 - For OCPP 2.0.1: selected Device Model reads/writes and reports, network profiles, availability, reset, and TriggerMessage behavior.
 - For OCPP 2.0.1: simulated sampled and clock-aligned meter values.

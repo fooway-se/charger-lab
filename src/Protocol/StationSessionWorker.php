@@ -17,6 +17,7 @@ use ChargerEmulator\Domain\FirmwareUpdateManager;
 use ChargerEmulator\Domain\LogRetrievalManager;
 use ChargerEmulator\Domain\GetLocalListVersionRequestHandler;
 use ChargerEmulator\Domain\MeterMeasurands;
+use ChargerEmulator\Domain\Ocpp16ConfigurationRequestHandler;
 use ChargerEmulator\Domain\OutletMap;
 use ChargerEmulator\Domain\RemoteStartRequestHandler;
 use ChargerEmulator\Domain\RemoteStopRequestHandler;
@@ -893,6 +894,28 @@ final class StationSessionWorker
                 $deviceModelResponse = $isOcpp16 ? null : $deviceModel->processVariableAction($action, $payload);
                 if ($deviceModelResponse !== null) {
                     return $deviceModelResponse;
+                }
+
+                if ($isOcpp16 && in_array($action, ['GetConfiguration', 'ChangeConfiguration'], true)) {
+                    $configuration = new Ocpp16ConfigurationRequestHandler(
+                        $this->deviceModelSettings,
+                        $chargerId,
+                        (int) ($charger['outlet_count'] ?? 0),
+                    );
+                    if ($action === 'GetConfiguration') {
+                        return $configuration->getConfiguration($payload);
+                    }
+
+                    $result = $configuration->changeConfiguration($payload);
+                    if (($result['status'] ?? null) === 'Accepted' && ($payload['key'] ?? null) === 'HeartbeatInterval') {
+                        $heartbeatInterval = $this->deviceModelSettingInt($chargerId, 'HeartbeatInterval', 300, 1);
+                        $this->sessions[$chargerId]['heartbeat_interval'] = $heartbeatInterval;
+                        if ($this->sessions[$chargerId]['next_heartbeat_at'] !== null) {
+                            $this->sessions[$chargerId]['next_heartbeat_at'] = microtime(true) + $heartbeatInterval;
+                        }
+                    }
+
+                    return $result;
                 }
 
                 if ($isOcpp16 && $action === 'RemoteStartTransaction') {

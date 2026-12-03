@@ -321,6 +321,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendOcpp16ChangeAvailabilityScenario($client, $call[1]);
     }
 
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_CONFIGURATION') === '1') {
+        sendOcpp16ConfigurationScenario($client, $call[1]);
+    }
+
     if ($action === 'TransactionEvent') {
         triggerTransactionEventAfterStart($client, $payload, $call, $session);
         $sentPath = getenv('MOCK_CSMS_UPDATE_FIRMWARE_SENT_PATH') ?: '';
@@ -411,6 +415,54 @@ function sendOcpp16ChangeAvailabilityScenario($client, string $bootCallId): void
         ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         writeFrame($client, 0x1, $call);
         waitForStationResponse($client, $messageId, 'OCPP 1.6 TriggerMessage MeterValues station response');
+    }
+}
+
+function sendOcpp16ConfigurationScenario($client, string $bootCallId): void
+{
+    $requests = [
+        [
+            'GetConfiguration',
+            ['key' => ['HeartbeatInterval', 'ConnectionTimeOut', 'NumberOfConnectors', 'SupportedFeatureProfiles', 'UnknownCoreKey']],
+            'OCPP 1.6 GetConfiguration station response',
+        ],
+        [
+            'ChangeConfiguration',
+            ['key' => 'HeartbeatInterval', 'value' => '60'],
+            'OCPP 1.6 ChangeConfiguration station response',
+        ],
+        [
+            'GetConfiguration',
+            ['key' => ['HeartbeatInterval']],
+            'OCPP 1.6 GetConfiguration after change station response',
+        ],
+        [
+            'ChangeConfiguration',
+            ['key' => 'MeterValueSampleInterval', 'value' => '60'],
+            'OCPP 1.6 ChangeConfiguration meter interval response',
+        ],
+        [
+            'GetConfiguration',
+            ['key' => ['MeterValueSampleInterval']],
+            'OCPP 1.6 GetConfiguration meter interval response',
+        ],
+        [
+            'ChangeConfiguration',
+            ['key' => 'NumberOfConnectors', 'value' => '2'],
+            'OCPP 1.6 ChangeConfiguration read-only response',
+        ],
+        [
+            'ChangeConfiguration',
+            ['key' => 'UnknownCoreKey', 'value' => '1'],
+            'OCPP 1.6 ChangeConfiguration unsupported response',
+        ],
+    ];
+
+    foreach ($requests as $index => [$action, $payload, $label]) {
+        $messageId = 'mock-csms-ocpp16-configuration-' . $bootCallId . '-' . $index;
+        $call = json_encode([2, $messageId, $action, $payload], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $call);
+        waitForStationResponse($client, $messageId, $label);
     }
 }
 
