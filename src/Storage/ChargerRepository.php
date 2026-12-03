@@ -62,12 +62,13 @@ final class ChargerRepository
     public function create(array $charger): int
     {
         $statement = $this->database->prepare(<<<'SQL'
-            INSERT INTO charger (station_identity, csms_url, csms_password, vendor_name, model, serial_number, outlet_count, outlet_topology, creation_source, rfid_token, uses_default_csms, boot_status, updated_at)
-            VALUES (:station_identity, :csms_url, :csms_password, :vendor_name, :model, :serial_number, :outlet_count, :outlet_topology, :creation_source, :rfid_token, :uses_default_csms, 'Not connected', :updated_at)
+            INSERT INTO charger (station_identity, csms_url, csms_password, vendor_name, model, serial_number, outlet_count, outlet_topology, protocol_version, creation_source, rfid_token, uses_default_csms, boot_status, updated_at)
+            VALUES (:station_identity, :csms_url, :csms_password, :vendor_name, :model, :serial_number, :outlet_count, :outlet_topology, :protocol_version, :creation_source, :rfid_token, :uses_default_csms, 'Not connected', :updated_at)
             SQL);
         $values = $charger + [
             'outlet_count' => 1,
             'outlet_topology' => 'independent',
+            'protocol_version' => 'ocpp2.0.1',
             'creation_source' => 'manual',
             'rfid_token' => '',
             'csms_password' => '',
@@ -129,7 +130,7 @@ final class ChargerRepository
                 csms_password = :csms_password,
                 vendor_name = :vendor_name, model = :model, serial_number = :serial_number,
                 uses_default_csms = :uses_default_csms,
-                outlet_count = :outlet_count, outlet_topology = :outlet_topology,
+                outlet_count = :outlet_count, outlet_topology = :outlet_topology, protocol_version = :protocol_version,
                 creation_source = :creation_source, rfid_token = :rfid_token, updated_at = :updated_at
             WHERE id = :id
             SQL);
@@ -137,6 +138,7 @@ final class ChargerRepository
         $values = $charger + [
             'csms_password' => is_array($current) ? $current['csms_password'] : '',
             'uses_default_csms' => 1,
+            'protocol_version' => is_array($current) ? $current['protocol_version'] : 'ocpp2.0.1',
             'creation_source' => is_array($current) ? $current['creation_source'] : 'manual',
             'rfid_token' => is_array($current) ? $current['rfid_token'] : '',
             'updated_at' => gmdate(DATE_ATOM),

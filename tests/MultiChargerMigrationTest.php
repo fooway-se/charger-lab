@@ -66,6 +66,7 @@ it('migrates legacy single charger data without loss', function (): void {
         || $legacyCharger['boot_status'] !== 'Accepted'
         || ($legacyCharger['creation_source'] ?? null) !== 'manual'
         || ($legacyCharger['rfid_token'] ?? null) !== ''
+        || ($legacyCharger['protocol_version'] ?? null) !== 'ocpp2.0.1'
         || count($legacyLogs) !== 1
         || (int) $legacyLogs[0]['charger_id'] !== 1)->toBeFalse('The single-charger database should migrate without losing its station or log.');
 

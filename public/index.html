@@ -129,6 +129,7 @@
             <form data-action="save" class="config-form">
                 <div class="form-heading"><span>STATION CONFIGURATION</span><span class="saved-hint">Saved in local SQLite</span></div>
                 <label>Station identity<input name="station_identity" required></label>
+                <label>OCPP version<select name="protocol_version" required><option value="ocpp2.0.1">OCPP 2.0.1</option><option value="ocpp1.6">OCPP 1.6J · JSON over WebSocket</option></select></label>
                 <label>View<select name="creation_source" required><option value="manual">Test bench · user-added</option><option value="csv">Load test · CSV fleet</option></select><small>Choose where this charger appears.</small></label>
                 <label>CSMS password <span class="optional">OPTIONAL · BASIC AUTH</span><input name="csms_password" type="password" maxlength="1024" autocomplete="new-password" placeholder="No password saved"><small>Station identity is used as the Basic Authentication username.</small></label>
                 <label class="default-switch"><input name="clear_csms_password" type="checkbox" disabled>Clear saved password</label>

@@ -68,6 +68,7 @@ final class Database
                 serial_number TEXT NOT NULL DEFAULT '',
                 outlet_count INTEGER NOT NULL DEFAULT 1 CHECK (outlet_count BETWEEN 1 AND 16),
                 outlet_topology TEXT NOT NULL DEFAULT 'independent' CHECK (outlet_topology IN ('independent', 'shared')),
+                protocol_version TEXT NOT NULL DEFAULT 'ocpp2.0.1' CHECK (protocol_version IN ('ocpp2.0.1', 'ocpp1.6')),
                 creation_source TEXT NOT NULL DEFAULT 'manual' CHECK (creation_source IN ('manual', 'csv')),
                 rfid_token TEXT NOT NULL DEFAULT '',
                 uses_default_csms INTEGER NOT NULL DEFAULT 1 CHECK (uses_default_csms IN (0, 1)),
@@ -153,6 +154,11 @@ final class Database
                 SQL);
             $pdo->exec('DROP TABLE charger');
             $pdo->exec('ALTER TABLE charger_multi RENAME TO charger');
+        }
+
+        $columns = $pdo->query('PRAGMA table_info(charger)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('protocol_version', $columns, true)) {
+            $pdo->exec("ALTER TABLE charger ADD COLUMN protocol_version TEXT NOT NULL DEFAULT 'ocpp2.0.1'");
         }
 
         return $csmsModeAdded;

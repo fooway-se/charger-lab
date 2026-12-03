@@ -36,6 +36,7 @@ final class ChargerInput
             'serial_number' => $this->stringValue($input, 'serial_number', $current['serial_number']),
             'outlet_count' => $this->integerValue($input, 'outlet_count', (int) $current['outlet_count']),
             'outlet_topology' => $this->stringValue($input, 'outlet_topology', $current['outlet_topology']),
+            'protocol_version' => $this->stringValue($input, 'protocol_version', $current['protocol_version']),
             'creation_source' => $this->stringValue($input, 'creation_source', $current['creation_source']),
             'rfid_token' => $this->stringValue($input, 'rfid_token', $current['rfid_token']),
             'uses_default_csms' => $this->booleanValue($input, 'uses_default_csms', (bool) $current['uses_default_csms']),
@@ -43,6 +44,9 @@ final class ChargerInput
 
         if (!in_array($charger['creation_source'], ['manual', 'csv'], true)) {
             throw new InvalidArgumentException('Choose a valid charger view.');
+        }
+        if (!in_array($charger['protocol_version'], ['ocpp2.0.1', 'ocpp1.6'], true)) {
+            throw new InvalidArgumentException('Choose OCPP 2.0.1 or OCPP 1.6J.');
         }
         if (strlen($charger['rfid_token']) > 36) {
             throw new InvalidArgumentException('RFID token must be 36 characters or fewer.');
