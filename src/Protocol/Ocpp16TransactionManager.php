@@ -195,7 +195,8 @@ final class Ocpp16TransactionManager
                 'start',
             );
             $transactionId = $result['transactionId'] ?? null;
-            if (($result['idTagInfo']['status'] ?? null) !== 'Accepted' || !is_int($transactionId)) {
+            $idTagStatus = $result['idTagInfo']['status'] ?? null;
+            if (!is_int($transactionId) || !is_string($idTagStatus)) {
                 $this->transactionMessages->discard($message['id']);
                 $session = $this->outletSessions->find($chargerId, $message['evse_id'], $message['connector_id']);
                 if ($session !== null && $session['connector_status'] === 'Occupied'
@@ -218,6 +219,9 @@ final class Ocpp16TransactionManager
                 return true;
             }
 
+            $stopForInvalidId = $idTagStatus !== 'Accepted'
+                && $this->deviceModelSettings->get($chargerId, 'StopTxOnInvalidId') === 'true';
+            $stopAlreadyQueued = $message['stop_status'] === 'pending';
             $this->transactionMessages->markStartDelivered($message['id'], $transactionId);
             $session = $this->outletSessions->find($chargerId, $message['evse_id'], $message['connector_id']);
             if ($session !== null && $session['connector_status'] === 'Occupied'
@@ -236,7 +240,22 @@ final class Ocpp16TransactionManager
                     $message['connector_id'],
                     'Occupied',
                 );
-                $this->sendStartMeterValue($chargerId, $message, $transactionId);
+                if ($stopForInvalidId && !$stopAlreadyQueued) {
+                    $this->unplug($chargerId, [
+                        'evseId' => $message['evse_id'],
+                        'connectorId' => $message['connector_id'],
+                    ], 'DeAuthorized', 'Finishing');
+                } elseif (!$stopForInvalidId) {
+                    $this->sendStartMeterValue($chargerId, $message, $transactionId);
+                }
+            } elseif ($stopForInvalidId && !$stopAlreadyQueued) {
+                $stop = $this->transactionMessages->queueStop($chargerId, (string) $transactionId, [
+                    'timestamp' => gmdate(DATE_ATOM),
+                    'meterStop' => (int) ($message['start_payload']['meterStart'] ?? 0),
+                    'reason' => 'DeAuthorized',
+                    'idTag' => (string) ($message['start_payload']['idTag'] ?? ''),
+                ]);
+                $this->deliverStopTransaction($chargerId, $stop);
             }
 
             return true;
@@ -264,7 +283,12 @@ final class Ocpp16TransactionManager
         return true;
     }
 
-    public function unplug(int $chargerId, array $payload, string $reason = 'EVDisconnected'): array
+    public function unplug(
+        int $chargerId,
+        array $payload,
+        string $reason = 'EVDisconnected',
+        string $finalStatus = 'Available',
+    ): array
     {
         $evseId = $this->requiredOutletId($payload, 'evseId');
         $connectorId = $this->requiredOutletId($payload, 'connectorId');
@@ -297,7 +321,7 @@ final class Ocpp16TransactionManager
                     $this->deliverStopTransaction($chargerId, $message);
                 } catch (Throwable $exception) {
                     $this->outletSessions->markAvailable($chargerId, $evseId, $connectorId, $transactionId, $meterStop);
-                    ($this->sendStatusNotification)($chargerId, $evseId, $connectorId, 'Available');
+                    ($this->sendStatusNotification)($chargerId, $evseId, $connectorId, $finalStatus);
 
                     throw $exception;
                 }
@@ -307,7 +331,7 @@ final class Ocpp16TransactionManager
         }
 
         $this->outletSessions->markAvailable($chargerId, $evseId, $connectorId, $transactionId, $meterStop);
-        ($this->sendStatusNotification)($chargerId, $evseId, $connectorId, 'Available');
+        ($this->sendStatusNotification)($chargerId, $evseId, $connectorId, $finalStatus);
 
         return ['status' => 'Unplugged'];
     }
@@ -782,7 +806,8 @@ final class Ocpp16TransactionManager
             'start',
         );
         $transactionId = $result['transactionId'] ?? null;
-        if (($result['idTagInfo']['status'] ?? null) !== 'Accepted' || !is_int($transactionId)) {
+        $idTagStatus = $result['idTagInfo']['status'] ?? null;
+        if (!is_int($transactionId) || !is_string($idTagStatus)) {
             $this->transactionMessages->discard($message['id']);
             $this->outletSessions->clearToken(
                 $chargerId,
@@ -806,6 +831,16 @@ final class Ocpp16TransactionManager
             $idTag,
         );
         ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Occupied');
+        if ($idTagStatus !== 'Accepted'
+            && $this->deviceModelSettings->get($chargerId, 'StopTxOnInvalidId') === 'true') {
+            $this->unplug($chargerId, [
+                'evseId' => $session['evse_id'],
+                'connectorId' => $session['connector_id'],
+            ], 'DeAuthorized', 'Finishing');
+
+            return ['status' => 'Rejected'];
+        }
+
         $this->sendStartMeterValue($chargerId, $message, $transactionId);
 
         return ['status' => 'Started', 'transactionId' => $transactionId];
