@@ -18,7 +18,8 @@ if (!is_resource($server)) {
     exit(1);
 }
 
-fwrite(STDOUT, "Mock CSMS listening on 0.0.0.0:{$port} (ocpp2.0.1)\n");
+$mockSubprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1';
+fwrite(STDOUT, "Mock CSMS listening on 0.0.0.0:{$port} ({$mockSubprotocol})\n");
 
 while ($client = @stream_socket_accept($server, -1)) {
     $forkClient = function_exists('pcntl_fork') && $certificatePath === '';
@@ -171,7 +172,8 @@ function acceptWebSocketUpgrade($client, string $requestLine): ?string
 
     $key = $headers['sec-websocket-key'] ?? '';
     $protocols = array_map('trim', explode(',', $headers['sec-websocket-protocol'] ?? ''));
-    if ($key === '' || !in_array('ocpp2.0.1', $protocols, true)) {
+    $subprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1';
+    if ($key === '' || !in_array($subprotocol, ['ocpp2.0.1', 'ocpp1.6'], true) || !in_array($subprotocol, $protocols, true)) {
         fwrite($client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
         return null;
     }
@@ -180,7 +182,7 @@ function acceptWebSocketUpgrade($client, string $requestLine): ?string
     $response = "HTTP/1.1 101 Switching Protocols\r\n"
         . "Upgrade: websocket\r\nConnection: Upgrade\r\n"
         . "Sec-WebSocket-Accept: {$accept}\r\n"
-        . "Sec-WebSocket-Protocol: ocpp2.0.1\r\n\r\n";
+        . 'Sec-WebSocket-Protocol: ' . $subprotocol . "\r\n\r\n";
     writeAll($client, $response);
     fwrite(STDOUT, 'Connected ' . trim($requestLine) . "\n");
 
@@ -230,6 +232,7 @@ function serveOcppSession($client, string $requestLine, string $stationKey): voi
 function handleStationCall($client, string $payload, array $call, MockCsmsSession $session): void
 {
     $action = $call[2] ?? '';
+    $ocpp16 = (getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1') === 'ocpp1.6';
     if ($action === 'TransactionEvent' && (($call[3]['triggerReason'] ?? null) === 'MeterValueClock')) {
         fwrite(STDOUT, 'MeterValueClock TransactionEvent: ' . $payload . "\n");
     }
@@ -237,7 +240,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         ? nextBootStatus($session->bootNotifications, $session->pendingBootCount, $session->bootCountPath, $session->stationKey)
         : null;
     $result = [];
-    if (!in_array($action, ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'TransactionEvent', 'SecurityEventNotification', 'FirmwareStatusNotification'], true)) {
+    $supportedActions = $ocpp16
+        ? ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'StartTransaction', 'StopTransaction']
+        : ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'TransactionEvent', 'SecurityEventNotification', 'FirmwareStatusNotification'];
+    if (!in_array($action, $supportedActions, true)) {
         $replyFrame = [4, $call[1], 'NotImplemented', 'Unsupported action: ' . (string) $action, new stdClass()];
     } else {
         if ($action === 'SecurityEventNotification') {
@@ -251,10 +257,14 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
                     ? (getenv('MOCK_CSMS_PENDING_BOOT_INTERVAL') ?: getenv('MOCK_CSMS_BOOT_INTERVAL') ?: 300)
                     : (getenv('MOCK_CSMS_HEARTBEAT_INTERVAL') ?: 300)),
             ],
-            'Authorize' => ['idTokenInfo' => ['status' => 'Accepted']],
+            'Authorize' => $ocpp16
+                ? ['idTagInfo' => ['status' => 'Accepted']]
+                : ['idTokenInfo' => ['status' => 'Accepted']],
             'Heartbeat' => stationCallResult('Heartbeat'),
             'MeterValues' => new stdClass(),
             'StatusNotification' => new stdClass(),
+            'StartTransaction' => ['transactionId' => $session->nextOcpp16TransactionId++, 'idTagInfo' => ['status' => 'Accepted']],
+            'StopTransaction' => new stdClass(),
             'TransactionEvent' => stationCallResult('TransactionEvent', $call[3] ?? []),
             'SecurityEventNotification' => new stdClass(),
             'FirmwareStatusNotification' => new stdClass(),
@@ -286,7 +296,7 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         writeFrame($client, 0x1, $reply);
     }
 
-    if ($action === 'BootNotification') {
+    if ($action === 'BootNotification' && !$ocpp16) {
         sendBaseReportAfterBoot($client, $call, $result, $session);
         sendBasicAuthPasswordAfterBoot($client, $call, $result);
         sendBootTriggerMessage($client, $call, $result);
@@ -1428,6 +1438,8 @@ function sendCallAfterRejectedBoot($client, array $call, array $result): void
 final class MockCsmsSession
 {
     public int $bootNotifications = 0;
+
+    public int $nextOcpp16TransactionId = 1;
 
     public bool $serverCallSent = false;
 

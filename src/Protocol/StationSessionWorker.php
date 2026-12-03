@@ -47,7 +47,7 @@ use Throwable;
  */
 final class StationSessionWorker
 {
-    /** @var array<int, array{connection:?WebSocketConnection,url:string,connection_timeout:int,username:string,password:string,tls_server_name:string,tls_ca_certificate:string,heartbeat_interval:int,next_heartbeat_at:?float,boot_payload:array<string,mixed>,next_boot_at:?float,reconnect_attempt:int,next_reconnect_at:?float,network_profiles:array,network_profile_index:int,network_profile_attempts:int}> */
+    /** @var array<int, array{connection:?WebSocketConnection,url:string,connection_timeout:int,username:string,password:string,protocol_version:string,tls_server_name:string,tls_ca_certificate:string,heartbeat_interval:int,next_heartbeat_at:?float,boot_payload:array<string,mixed>,next_boot_at:?float,reconnect_attempt:int,next_reconnect_at:?float,network_profiles:array,network_profile_index:int,network_profile_attempts:int}> */
     private array $sessions = [];
 
     private readonly TransactionEventDelivery $transactionEventDelivery;
@@ -228,7 +228,7 @@ final class StationSessionWorker
         $requestedOutlet = $payload['_outlet'] ?? null;
         unset($payload['_outlet']);
         if ($command['action'] === 'BootNotification') {
-            $payload['chargingStation']['firmwareVersion'] = $this->firmwareVersion($chargerId);
+            $payload = $this->bootPayloadForProtocol($chargerId, $charger, $payload);
             $this->sessions[$chargerId]['boot_payload'] = $payload;
         }
 
@@ -258,6 +258,7 @@ final class StationSessionWorker
                 'connection_timeout' => 8,
                 'username' => $charger['station_identity'],
                 'password' => $charger['csms_password'],
+                'protocol_version' => $charger['protocol_version'],
                 'tls_server_name' => '',
                 'tls_ca_certificate' => '',
                 'heartbeat_interval' => 300,
@@ -285,6 +286,7 @@ final class StationSessionWorker
             && $session['url'] === $connectionUrl
             && $session['username'] === $username
             && $session['password'] === $password
+            && $session['protocol_version'] === $charger['protocol_version']
             && $session['tls_server_name'] === $tlsSettings['tls_server_name']
             && $session['tls_ca_certificate'] === ($tlsCaCertificate ?? '')
             && $session['connection'] !== null) {
@@ -302,6 +304,7 @@ final class StationSessionWorker
             'connection_timeout' => $profile['messageTimeout'],
             'username' => $username,
             'password' => $password,
+            'protocol_version' => $charger['protocol_version'],
             'tls_server_name' => $tlsSettings['tls_server_name'],
             'tls_ca_certificate' => $tlsCaCertificate ?? '',
             'heartbeat_interval' => 300,
@@ -321,6 +324,7 @@ final class StationSessionWorker
             password: $password,
             tlsServerName: $tlsSettings['tls_server_name'] !== '' ? $tlsSettings['tls_server_name'] : null,
             tlsCaCertificatePem: $tlsCaCertificate,
+            subprotocol: $charger['protocol_version'],
         );
         $activeProfile = $this->sessions[$chargerId]['network_profiles'][$this->sessions[$chargerId]['network_profile_index']];
         $this->networkProfiles->rememberSuccessful($chargerId, $profile, $username, $password);
@@ -376,6 +380,7 @@ final class StationSessionWorker
                         password: $session['password'],
                         tlsServerName: $tlsSettings['tls_server_name'] !== '' ? $tlsSettings['tls_server_name'] : null,
                         tlsCaCertificatePem: $tlsCaCertificate,
+                        subprotocol: $session['protocol_version'],
                     );
                     $this->sessions[$chargerId]['reconnect_attempt'] = 0;
                     $this->sessions[$chargerId]['next_reconnect_at'] = null;
@@ -404,7 +409,10 @@ final class StationSessionWorker
                         return true;
                     }
 
-                    $bootNotificationResponse = $this->createOcppClient($chargerId)->request('BootNotification', $session['boot_payload']);
+                    $bootNotificationResponse = $this->createOcppClient($chargerId)->request(
+                        'BootNotification',
+                        $this->bootPayloadForProtocol($chargerId, $charger, $session['boot_payload']),
+                    );
                     $this->applyBootNotificationResponse($chargerId, $charger, $bootNotificationResponse);
 
                     return true;
@@ -511,6 +519,7 @@ final class StationSessionWorker
                 'connection_timeout' => 8,
                 'username' => $charger['station_identity'],
                 'password' => $charger['csms_password'],
+                'protocol_version' => $charger['protocol_version'],
                 'tls_server_name' => $tlsSettings['tls_server_name'],
                 'tls_ca_certificate' => $tlsSettings['tls_ca_certificate'],
                 'heartbeat_interval' => $this->deviceModelSettingInt($chargerId, 'HeartbeatInterval', 300, 1),
@@ -716,6 +725,14 @@ final class StationSessionWorker
             $this->deviceModelSettings->set($chargerId, 'HeartbeatInterval', (string) $retryIntervalSeconds);
             $this->chargers->setBootStatus($chargerId, $bootStatus);
             $this->chargers->setConnectionStatus($chargerId, 'Connected');
+            if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+                $this->reportAvailableOutlets($chargerId, $charger);
+                unset($this->firmwareUnavailableReported[$chargerId]);
+                $this->offlineStatuses->clear($chargerId);
+
+                return;
+            }
+
             $firmwareUpdate = $this->firmwareUpdates?->current($chargerId);
             if (($firmwareUpdate['state'] ?? null) === 'InstallRebooting') {
                 $this->sendFirmwareStatusNotification($chargerId, (int) $firmwareUpdate['request_id'], 'Installed');
@@ -1249,6 +1266,30 @@ final class StationSessionWorker
         }
 
         try {
+            $charger = $this->chargers->get($chargerId);
+            if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+                $outlets = (new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets();
+                $outletNumber = $connectorId;
+                foreach ($outlets as $outlet) {
+                    if ($outlet['evse_id'] === $evseId && $outlet['connector_id'] === $connectorId) {
+                        $outletNumber = $outlet['number'];
+                        break;
+                    }
+                }
+                $outletSession = $this->outletSessions->find($chargerId, $evseId, $connectorId);
+                $ocpp16Status = $status === 'Occupied'
+                    ? (($outletSession['id_token'] ?? null) === null ? 'Preparing' : 'Charging')
+                    : $status;
+                $this->createOcppClient($chargerId)->request('StatusNotification', [
+                    'connectorId' => $outletNumber,
+                    'errorCode' => 'NoError',
+                    'status' => $ocpp16Status,
+                    'timestamp' => gmdate(DATE_ATOM),
+                ]);
+
+                return;
+            }
+
             $this->createOcppClient($chargerId)->request('StatusNotification', [
                 'timestamp' => gmdate(DATE_ATOM),
                 'connectorStatus' => $status,
@@ -1545,6 +1586,22 @@ final class StationSessionWorker
     private function firmwareVersion(int $chargerId): string
     {
         return $this->firmwareUpdates?->firmwareVersion($chargerId) ?? '1.0.0';
+    }
+
+    private function bootPayloadForProtocol(int $chargerId, array $charger, array $payload): array
+    {
+        if (($charger['protocol_version'] ?? 'ocpp2.0.1') !== 'ocpp1.6') {
+            $payload['chargingStation']['firmwareVersion'] = $this->firmwareVersion($chargerId);
+
+            return $payload;
+        }
+
+        return array_filter([
+            'chargePointVendor' => $charger['vendor_name'],
+            'chargePointModel' => $charger['model'],
+            'chargePointSerialNumber' => $charger['serial_number'] !== '' ? $charger['serial_number'] : null,
+            'firmwareVersion' => $this->firmwareVersion($chargerId),
+        ], static fn (mixed $value): bool => $value !== null);
     }
 
     private function sendHeartbeat(int $chargerId): void
