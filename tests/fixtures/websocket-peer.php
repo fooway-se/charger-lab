@@ -53,8 +53,13 @@ if ($isTls && is_file($certificateFile)) {
     unlink($certificateFile);
 }
 
-if ($mode === 'ocpp16' && ($headers['sec-websocket-protocol'] ?? null) !== 'ocpp1.6') {
+if (in_array($mode, ['ocpp16', 'tls-ocpp16'], true) && ($headers['sec-websocket-protocol'] ?? null) !== 'ocpp1.6') {
     fwrite($client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    exit(0);
+}
+if ($mode === 'tls-ocpp16'
+    && ($headers['authorization'] ?? null) !== 'Basic ' . base64_encode('Ocpp16SecurityProfile2:ocpp16-profile2-pass')) {
+    fwrite($client, "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     exit(0);
 }
 
@@ -63,7 +68,7 @@ $accept = base64_encode(sha1($key . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true
 if ($mode === 'invalid-accept') {
     $accept = 'invalid-accept-key';
 }
-$subprotocol = $mode === 'incorrect-subprotocol' || $mode === 'ocpp16' ? 'ocpp1.6' : 'ocpp2.0.1';
+$subprotocol = $mode === 'incorrect-subprotocol' || in_array($mode, ['ocpp16', 'tls-ocpp16'], true) ? 'ocpp1.6' : 'ocpp2.0.1';
 $statusLine = $mode === 'invalid-status' ? 'HTTP/1.1 200 OK' : 'HTTP/1.1 101 Switching Protocols';
 $response = $statusLine . "\r\n";
 if ($mode !== 'missing-upgrade') {
@@ -118,7 +123,7 @@ if ($mode === 'slow-handshake') {
 }
 
 match ($mode) {
-    'tls-valid', 'tls-v1.2-valid', 'tls-invalid-certificate' => fwrite($client, "\x81\x02{}"),
+    'tls-valid', 'tls-v1.2-valid', 'tls-invalid-certificate', 'tls-ocpp16' => fwrite($client, "\x81\x02{}"),
     'fragmented-text' => fwrite($client, "\x01\x01{\x80\x01}"),
     'ping-pong' => respondToPing($client),
     'close-after-handshake' => fwrite($client, "\x88\x02\x03\xE8"),

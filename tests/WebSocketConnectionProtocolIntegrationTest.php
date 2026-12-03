@@ -59,6 +59,26 @@ it('negotiates the OCPP 1.6J WebSocket subprotocol', function (): void {
     }
 })->group('integration');
 
+it('uses OCPP 1.6J and Basic Authentication over a trusted Security Profile 2 WSS connection', function (): void {
+    $peer = startWebSocketProtocolPeer('tls-ocpp16');
+
+    try {
+        $connection = new WebSocketConnection(
+            "wss://127.0.0.1:{$peer[0]}/ocpp",
+            timeoutSeconds: 2,
+            username: 'Ocpp16SecurityProfile2',
+            password: 'ocpp16-profile2-pass',
+            tlsServerName: 'localhost',
+            tlsCaCertificatePem: $peer[3],
+            subprotocol: 'ocpp1.6',
+        );
+
+        expect($connection->receive())->toBe('{}');
+    } finally {
+        stopWebSocketProtocolPeer($peer);
+    }
+})->group('integration');
+
 it('rejects unsupported OCPP WebSocket subprotocols before connecting', function (): void {
     expect(fn () => new WebSocketConnection(
         'ws://127.0.0.1:1/',
