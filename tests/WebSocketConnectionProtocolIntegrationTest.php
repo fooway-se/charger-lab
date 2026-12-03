@@ -6,9 +6,13 @@ use ChargerEmulator\Protocol\OcppProtocolException;
 use ChargerEmulator\Protocol\TlsVersionException;
 use ChargerEmulator\Protocol\WebSocketConnection;
 use ChargerEmulator\Domain\CertificateManagementManager;
+use ChargerEmulator\Controller\ChargerInput;
+use ChargerEmulator\Controller\CsmsConnectionController;
+use ChargerEmulator\Http\Request;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\Database;
 use ChargerEmulator\Storage\OcppCertificateRepository;
+use ChargerEmulator\Storage\WorkspaceSettingsRepository;
 
 function startWebSocketProtocolPeer(string $mode): array
 {
@@ -38,6 +42,59 @@ function stopWebSocketProtocolPeer(array $peer): void
     fclose($pipes[2]);
     proc_close($process);
 }
+
+it('negotiates the OCPP 1.6J WebSocket subprotocol', function (): void {
+    $peer = startWebSocketProtocolPeer('ocpp16');
+
+    try {
+        $connection = new WebSocketConnection(
+            "ws://127.0.0.1:{$peer[0]}/",
+            timeoutSeconds: 2,
+            subprotocol: 'ocpp1.6',
+        );
+
+        expect($connection->receive())->toBe('{}');
+    } finally {
+        stopWebSocketProtocolPeer($peer);
+    }
+})->group('integration');
+
+it('rejects unsupported OCPP WebSocket subprotocols before connecting', function (): void {
+    expect(fn () => new WebSocketConnection(
+        'ws://127.0.0.1:1/',
+        timeoutSeconds: 2,
+        subprotocol: 'ocpp2.1',
+    ))->toThrow(InvalidArgumentException::class, 'subprotocol');
+})->group('integration');
+
+it('tests the configured OCPP 1.6J subprotocol without opening a station-worker session', function (): void {
+    $peer = startWebSocketProtocolPeer('ocpp16');
+
+    try {
+        $database = Database::connect(':memory:');
+        $chargers = new ChargerRepository($database);
+        $settings = new WorkspaceSettingsRepository($database);
+        $chargerId = $chargers->create([
+            'station_identity' => 'ConnectionTestOcpp16',
+            'csms_url' => "ws://127.0.0.1:{$peer[0]}/ocpp",
+            'uses_default_csms' => false,
+            'vendor_name' => 'Test Vendor',
+            'model' => 'Test Model',
+            'serial_number' => '',
+            'protocol_version' => 'ocpp1.6',
+        ]);
+        $controller = new CsmsConnectionController($chargers, $settings, new ChargerInput($chargers, $settings));
+
+        $response = $controller->testConnection(new Request('POST', '/api/connection/test', [], [], [
+            'charger_id' => $chargerId,
+        ]));
+
+        expect($response->status)->toBe(200)
+            ->and($response->body)->toContain('ocpp1.6');
+    } finally {
+        stopWebSocketProtocolPeer($peer);
+    }
+})->group('integration');
 
 it('rejects a WebSocket upgrade without required response headers', function (string $mode, string $message): void {
     $peer = startWebSocketProtocolPeer($mode);

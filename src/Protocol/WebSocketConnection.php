@@ -9,7 +9,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Opens an OCPP 2.0.1 WebSocket and exchanges masked text frames using PHP streams.
+ * Opens an OCPP-J WebSocket and exchanges masked text frames using PHP streams.
  */
 final class WebSocketConnection implements Connection
 {
@@ -41,9 +41,14 @@ final class WebSocketConnection implements Connection
         private readonly ?string $password = null,
         private readonly ?string $tlsServerName = null,
         private readonly ?string $tlsCaCertificatePem = null,
+        private readonly string $subprotocol = 'ocpp2.0.1',
     ) {
         if ($timeoutSeconds < 1) {
             throw new InvalidArgumentException('The WebSocket timeout must be at least one second.');
+        }
+
+        if (!in_array($subprotocol, ['ocpp2.0.1', 'ocpp1.6'], true)) {
+            throw new InvalidArgumentException('The OCPP WebSocket subprotocol is not supported.');
         }
 
         if ($password !== null && $password !== '' && $username === null) {
@@ -152,7 +157,7 @@ final class WebSocketConnection implements Connection
                 fclose($this->stream);
             }
             if ($secure && TlsPolicy::isVersionNegotiationFailure($errorMessage . ' ' . $streamWarning . ' ' . $exception->getMessage())) {
-                throw new TlsVersionException('The CSMS rejected the TLS version required by OCPP 2.0.1.', $errorNumber, $exception);
+                throw new TlsVersionException('The CSMS rejected the minimum TLS version supported by this station emulator.', $errorNumber, $exception);
             }
 
             throw $exception;
@@ -394,7 +399,7 @@ final class WebSocketConnection implements Connection
             $request .= 'Authorization: Basic ' . base64_encode($this->username . ':' . $this->password) . "\r\n";
         }
 
-        $request .= "Sec-WebSocket-Protocol: ocpp2.0.1\r\n\r\n";
+        $request .= 'Sec-WebSocket-Protocol: ' . $this->subprotocol . "\r\n\r\n";
         $this->writeAll($request, $deadline);
 
         $responseBytes = 0;
@@ -444,8 +449,8 @@ final class WebSocketConnection implements Connection
             throw new RuntimeException('CSMS selected an unsupported WebSocket extension.');
         }
 
-        if (($headers['sec-websocket-protocol'] ?? []) !== ['ocpp2.0.1']) {
-            throw new RuntimeException('CSMS did not select the ocpp2.0.1 subprotocol.');
+        if (($headers['sec-websocket-protocol'] ?? []) !== [$this->subprotocol]) {
+            throw new RuntimeException('CSMS did not select the ' . $this->subprotocol . ' subprotocol.');
         }
     }
 

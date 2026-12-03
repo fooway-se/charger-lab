@@ -61,7 +61,7 @@
             </form>
         </section>
         <section class="network-test-panel">
-            <div><span class="section-kicker">NETWORK CHECK</span><h2>Test CSMS connection</h2><p>Opens a WebSocket and checks TLS, authentication, and the OCPP 2.0.1 subprotocol. It does not send BootNotification.</p><p class="network-help">In Docker, localhost means this container. For a CSMS in another Compose project, attach both app and station-worker to its network and use its service name and container port. For a host CSMS, use host.docker.internal. The TLS certificate must match the URL host and its CA must be trusted.</p></div>
+            <div><span class="section-kicker">NETWORK CHECK</span><h2>Test CSMS connection</h2><p>Opens a WebSocket and checks TLS, authentication, and the selected OCPP subprotocol. It does not send BootNotification.</p><p class="network-help">In Docker, localhost means this container. For a CSMS in another Compose project, attach both app and station-worker to its network and use its service name and container port. For a host CSMS, use host.docker.internal. The TLS certificate must match the URL host and its CA must be trusted.</p></div>
             <form id="network-test-form">
                 <label>Charger credentials<select name="network_test_charger_id" required></select></label>
                 <button class="button button-primary" data-action="test-connection" type="submit">Test connection</button>

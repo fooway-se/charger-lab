@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ChargerEmulator\Protocol;
 
-/** TLS versions allowed for OCPP 2.0.1 secure transport. */
+/** TLS versions allowed by the station emulator for secure transport. */
 final class TlsPolicy
 {
     public static function clientCryptoMethod(): int

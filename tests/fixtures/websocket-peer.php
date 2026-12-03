@@ -53,12 +53,17 @@ if ($isTls && is_file($certificateFile)) {
     unlink($certificateFile);
 }
 
+if ($mode === 'ocpp16' && ($headers['sec-websocket-protocol'] ?? null) !== 'ocpp1.6') {
+    fwrite($client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    exit(0);
+}
+
 $key = $headers['sec-websocket-key'] ?? '';
 $accept = base64_encode(sha1($key . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
 if ($mode === 'invalid-accept') {
     $accept = 'invalid-accept-key';
 }
-$subprotocol = $mode === 'incorrect-subprotocol' ? 'ocpp1.6' : 'ocpp2.0.1';
+$subprotocol = $mode === 'incorrect-subprotocol' || $mode === 'ocpp16' ? 'ocpp1.6' : 'ocpp2.0.1';
 $statusLine = $mode === 'invalid-status' ? 'HTTP/1.1 200 OK' : 'HTTP/1.1 101 Switching Protocols';
 $response = $statusLine . "\r\n";
 if ($mode !== 'missing-upgrade') {

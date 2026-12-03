@@ -54,6 +54,7 @@ final class CsmsConnectionController
                 password: $charger['csms_password'],
                 tlsServerName: $tlsSettings['tls_server_name'] !== '' ? $tlsSettings['tls_server_name'] : null,
                 tlsCaCertificatePem: $tlsSettings['tls_ca_certificate'] !== '' ? $tlsSettings['tls_ca_certificate'] : null,
+                subprotocol: $charger['protocol_version'],
             );
             unset($connection);
         } catch (Throwable $exception) {
@@ -61,7 +62,7 @@ final class CsmsConnectionController
         }
 
         return Response::json(200, [
-            'notice' => 'WebSocket connection succeeded and negotiated ocpp2.0.1. No OCPP request was sent.',
+            'notice' => 'WebSocket connection succeeded and negotiated ' . $charger['protocol_version'] . '. No OCPP request was sent.',
         ]);
     }
 }
