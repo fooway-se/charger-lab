@@ -19,6 +19,8 @@ use ChargerEmulator\Storage\WorkspaceSettingsRepository;
 use ChargerEmulator\Storage\NetworkProfileRepository;
 use ChargerEmulator\Storage\LocalAuthorizationListRepository;
 use ChargerEmulator\Storage\OfflineStatusRepository;
+use ChargerEmulator\Storage\Ocpp16AuthorizationCacheRepository;
+use ChargerEmulator\Storage\Ocpp16TransactionMessageRepository;
 use ChargerEmulator\Storage\FirmwareUpdateRepository;
 use ChargerEmulator\Domain\FirmwareUpdateManager;
 use ChargerEmulator\Domain\CertificateManagementManager;
@@ -50,6 +52,8 @@ $worker = new StationSessionWorker(
     new NetworkProfileRepository($database),
     new LocalAuthorizationListRepository($database),
     new OfflineStatusRepository($database),
+    new Ocpp16AuthorizationCacheRepository($database),
+    new Ocpp16TransactionMessageRepository($database),
     $firmwareUpdates,
     $certificateManagement,
 );

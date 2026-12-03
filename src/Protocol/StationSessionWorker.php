@@ -39,6 +39,8 @@ use ChargerEmulator\Storage\ResetRepository;
 use ChargerEmulator\Storage\NetworkProfileRepository;
 use ChargerEmulator\Storage\LocalAuthorizationListRepository;
 use ChargerEmulator\Storage\OfflineStatusRepository;
+use ChargerEmulator\Storage\Ocpp16AuthorizationCacheRepository;
+use ChargerEmulator\Storage\Ocpp16TransactionMessageRepository;
 use ChargerEmulator\Storage\WorkspaceSettingsRepository;
 use RuntimeException;
 use Throwable;
@@ -83,6 +85,8 @@ final class StationSessionWorker
         private readonly NetworkProfileRepository $networkProfiles,
         private readonly LocalAuthorizationListRepository $authorizationLists,
         private readonly OfflineStatusRepository $offlineStatuses,
+        private readonly Ocpp16AuthorizationCacheRepository $authorizationCache,
+        private readonly Ocpp16TransactionMessageRepository $transactionMessages,
         private readonly ?FirmwareUpdateManager $firmwareUpdates = null,
         private readonly ?CertificateManagementManager $certificateManagement = null,
     ) {
@@ -124,7 +128,10 @@ final class StationSessionWorker
             $this->resets,
             $this->deviceModelSettings,
             $this->meterValueReporter,
-            fn (int $chargerId, string $action, array $payload): array => $this->createOcppClient($chargerId)->request($action, $payload),
+            $this->authorizationCache,
+            $this->transactionMessages,
+            fn (int $chargerId, string $action, array $payload, ?string $messageId = null): array => $this->createOcppClient($chargerId)->request($action, $payload, $messageId),
+            fn (int $chargerId): bool => ($this->sessions[$chargerId]['connection'] ?? null) instanceof WebSocketConnection,
             function (int $chargerId, int $evseId, int $connectorId, string $status): void {
                 $this->sendStatusNotification($chargerId, $evseId, $connectorId, $status);
             },
@@ -225,13 +232,17 @@ final class StationSessionWorker
             return;
         }
 
+        $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
         $isOfflinePhysicalAction = in_array($command['action'], ['PlugIn', 'Unplug'], true)
             && ($this->sessions[$chargerId]['connection'] ?? null) === null
             && ($charger['boot_status'] ?? null) === 'Accepted';
-        if (!$isOfflinePhysicalAction) {
+        $isOfflineAuthorization = $isOcpp16 && $command['action'] === 'Authorize'
+            && ($this->sessions[$chargerId]['connection'] ?? null) === null
+            && ($charger['boot_status'] ?? null) === 'Accepted'
+            && $this->deviceModelSettings->get($chargerId, 'LocalAuthorizeOffline') === 'true';
+        if (!$isOfflinePhysicalAction && !$isOfflineAuthorization) {
             $this->ensureOcppConnection($chargerId, $charger, $command['action']);
         }
-        $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
         $outletResult = match ($command['action']) {
             'PlugIn' => $isOcpp16
                 ? $this->ocpp16Transactions->plugIn($chargerId, $command['payload'])
@@ -275,7 +286,7 @@ final class StationSessionWorker
         }
         if ($command['action'] === 'BootNotification') {
             $this->applyBootNotificationResponse($chargerId, $charger, $result);
-        } else {
+        } elseif (($this->sessions[$chargerId]['connection'] ?? null) instanceof WebSocketConnection) {
             $this->chargers->setConnectionStatus($chargerId, 'Connected');
         }
 
@@ -464,6 +475,12 @@ final class StationSessionWorker
                     $bootStatus = $this->currentBootStatus($this->chargers->get($chargerId));
                     $this->createOcppClient($chargerId)->answerIncomingCallMessage($incomingFrameJson, $bootStatus);
 
+                    return true;
+                }
+
+                if ($session['protocol_version'] === 'ocpp1.6'
+                    && ($this->chargers->get($chargerId)['boot_status'] ?? null) === 'Accepted'
+                    && $this->ocpp16Transactions->deliverPendingTransactionMessages($chargerId)) {
                     return true;
                 }
 

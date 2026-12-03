@@ -40,6 +40,8 @@ final class Database
             self::migrateResetRequests($pdo);
             self::migrateNetworkProfiles($pdo);
             self::migrateLocalAuthorizationList($pdo);
+            self::migrateOcpp16AuthorizationCache($pdo);
+            self::migrateOcpp16TransactionMessages($pdo);
             self::migrateFirmwareState($pdo);
             self::migrateOcppCertificates($pdo);
             $pdo->exec('CREATE INDEX IF NOT EXISTS exchange_log_charger_id ON exchange_log (charger_id, id)');
@@ -463,6 +465,48 @@ final class Database
                 entries TEXT NOT NULL
             )
             SQL);
+    }
+
+    private static function migrateOcpp16AuthorizationCache(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS ocpp16_authorization_cache (
+                charger_id INTEGER NOT NULL REFERENCES charger(id) ON DELETE CASCADE,
+                id_tag TEXT NOT NULL,
+                id_tag_info TEXT NOT NULL,
+                expires_at TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (charger_id, id_tag)
+            )
+            SQL);
+    }
+
+    private static function migrateOcpp16TransactionMessages(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS ocpp16_transaction_message (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                charger_id INTEGER NOT NULL REFERENCES charger(id) ON DELETE CASCADE,
+                evse_id INTEGER NOT NULL CHECK (evse_id > 0),
+                connector_id INTEGER NOT NULL CHECK (connector_id > 0),
+                local_transaction_id TEXT NOT NULL,
+                start_message_id TEXT NOT NULL UNIQUE,
+                start_payload TEXT NOT NULL,
+                start_status TEXT NOT NULL DEFAULT 'pending' CHECK (start_status IN ('pending', 'delivered')),
+                transaction_id INTEGER,
+                start_attempts INTEGER NOT NULL DEFAULT 0 CHECK (start_attempts >= 0),
+                start_next_attempt_at INTEGER,
+                stop_message_id TEXT UNIQUE,
+                stop_payload TEXT,
+                stop_status TEXT CHECK (stop_status IS NULL OR stop_status IN ('pending', 'delivered')),
+                stop_attempts INTEGER NOT NULL DEFAULT 0 CHECK (stop_attempts >= 0),
+                stop_next_attempt_at INTEGER,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (charger_id, local_transaction_id)
+            )
+            SQL);
+        $pdo->exec('CREATE INDEX IF NOT EXISTS ocpp16_transaction_message_pending ON ocpp16_transaction_message (charger_id, start_status, start_next_attempt_at, stop_status, stop_next_attempt_at, id)');
     }
 
     private static function migrateFirmwareState(PDO $pdo): void
