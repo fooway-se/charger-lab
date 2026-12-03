@@ -82,6 +82,12 @@ final class Ocpp16ConfigurationRequestHandler
             throw new OcppCallErrorException('FormationViolation', 'ChangeConfiguration requires string key and value fields.');
         }
 
+        if ($key === 'AuthorizationKey') {
+            return preg_match('/\A(?:[a-fA-F0-9]{2}){16,20}\z/', $value) === 1
+                ? ['status' => 'Accepted']
+                : ['status' => 'Rejected'];
+        }
+
         $definition = self::CONFIGURATION_KEYS[$key] ?? null;
         if ($definition === null) {
             return ['status' => in_array($key, ['GetConfigurationMaxKeys', 'NumberOfConnectors', 'SupportedFeatureProfiles'], true) ? 'Rejected' : 'NotSupported'];

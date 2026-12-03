@@ -725,6 +725,21 @@ final class StationSessionWorker
         return false;
     }
 
+    private function acceptedAuthorizationKeyPassword(array $payload, array $response): ?string
+    {
+        $value = $payload['value'] ?? null;
+        if (($response['status'] ?? null) !== 'Accepted'
+            || ($payload['key'] ?? null) !== 'AuthorizationKey'
+            || !is_string($value)
+            || preg_match('/\A(?:[a-fA-F0-9]{2}){16,20}\z/', $value) !== 1) {
+            return null;
+        }
+
+        $password = hex2bin($value);
+
+        return is_string($password) ? $password : null;
+    }
+
     private function reconnectAfterBasicAuthPasswordChange(int $chargerId): void
     {
         if (!isset($this->sessions[$chargerId])) {
@@ -756,13 +771,21 @@ final class StationSessionWorker
 
     private function redactBasicAuthPasswordFromLog(string $direction, string $action, string $message): string
     {
-        if ($direction !== 'incoming' || $action !== 'SetVariables') {
+        if ($direction !== 'incoming' || !in_array($action, ['ChangeConfiguration', 'SetVariables'], true)) {
             return $message;
         }
 
         $frame = json_decode($message, true);
         if (!is_array($frame) || !is_array($frame[3] ?? null)) {
-            return '[redacted SetVariables request]';
+            return '[redacted ' . $action . ' request]';
+        }
+
+        if ($action === 'ChangeConfiguration'
+            && ($frame[3]['key'] ?? null) === 'AuthorizationKey'
+            && array_key_exists('value', $frame[3])) {
+            $frame[3]['value'] = '[redacted]';
+
+            return json_encode($frame, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         }
 
         foreach ($frame[3]['setVariableData'] ?? [] as $index => $variable) {
@@ -1145,6 +1168,16 @@ final class StationSessionWorker
             function (string $action, array $_payload, array $response) use ($baseReport, $changeAvailability, $chargerId, $triggerMessage, $customerInformation): void {
                 if ($action === 'SetVariables') {
                     if ($this->basicAuthPasswordUpdateAccepted($_payload, $response)) {
+                        $this->reconnectAfterBasicAuthPasswordChange($chargerId);
+                    }
+
+                    return;
+                }
+
+                if ($action === 'ChangeConfiguration') {
+                    $password = $this->acceptedAuthorizationKeyPassword($_payload, $response);
+                    if ($password !== null) {
+                        $this->chargers->setCsmsPassword($chargerId, $password);
                         $this->reconnectAfterBasicAuthPasswordChange($chargerId);
                     }
 

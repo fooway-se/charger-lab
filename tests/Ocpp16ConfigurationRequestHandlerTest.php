@@ -143,3 +143,22 @@ it('rejects invalid core configuration values without changing saved settings', 
         ->and($settings->get($chargerId, 'Interval'))->toBe('0')
         ->and($settings->get($chargerId, 'LocalPreAuthorize'))->toBe('false');
 });
+
+it('accepts a hex encoded OCPP 1.6 AuthorizationKey only for 16 to 20 byte passwords', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $handler = new Ocpp16ConfigurationRequestHandler(new DeviceModelSettingsRepository($database), $chargerId, 1);
+
+    expect($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => bin2hex('OCA_OCTT_admin_test')]))
+        ->toBe(['status' => 'Accepted'])
+        ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('a1', 16)]))
+        ->toBe(['status' => 'Accepted'])
+        ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('a1', 20)]))
+        ->toBe(['status' => 'Accepted'])
+        ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('a1', 15)]))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('a1', 21)]))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('zz', 16)]))
+        ->toBe(['status' => 'Rejected']);
+});

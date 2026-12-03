@@ -341,6 +341,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendOcpp16SecurityLogScenario($client, $call[1]);
     }
 
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_AUTHORIZATION_KEY_UPDATE') === '1') {
+        sendOcpp16AuthorizationKeyUpdateScenario($client, $call[1]);
+    }
+
     if ($ocpp16 && $action === 'StartTransaction'
         && ($call[3]['idTag'] ?? null) === 'OCPP16-TAG'
         && getenv('MOCK_CSMS_SEND_OCPP16_CLEAR_CACHE_AFTER_START') === '1') {
@@ -523,6 +527,29 @@ function sendOcpp16SecurityLogScenario($client, string $bootCallId): void
             ['requestId' => 9301, 'status' => 'Uploaded'],
         ],
     ]);
+}
+
+function sendOcpp16AuthorizationKeyUpdateScenario($client, string $bootCallId): void
+{
+    $sentPath = getenv('MOCK_CSMS_OCPP16_AUTHORIZATION_KEY_UPDATE_SENT_PATH') ?: '';
+    if ($sentPath !== '' && is_file($sentPath)) {
+        return;
+    }
+
+    $encodedPassword = getenv('MOCK_CSMS_OCPP16_AUTHORIZATION_KEY') ?: '4f43415f4f4354545f61646d696e5f74657374';
+    $messageId = 'mock-csms-ocpp16-authorization-key-' . $bootCallId;
+    $call = json_encode([2, $messageId, 'ChangeConfiguration', [
+        'key' => 'AuthorizationKey',
+        'value' => $encodedPassword,
+    ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    writeFrame($client, 0x1, $call);
+    $response = waitForStationResponse($client, $messageId, 'OCPP 1.6 AuthorizationKey station response');
+    if (($response[2]['status'] ?? null) !== 'Accepted') {
+        throw new RuntimeException('OCPP 1.6 AuthorizationKey update was not accepted.');
+    }
+    if ($sentPath !== '') {
+        file_put_contents($sentPath, 'sent', LOCK_EX);
+    }
 }
 
 function nextBasicAuthConnectionNumber(): int
