@@ -51,13 +51,49 @@ it('retries a transaction message with its original OCPP message ID after the re
         'timestamp' => '2026-12-03T08:00:00+00:00',
     ]);
 
-    $messages->recordFailure($transaction['id'], 'start', 1, 'CSMS did not acknowledge StartTransaction.');
+    $messages->recordFailure($transaction['id'], 'start', 3, 1, 'CSMS did not acknowledge StartTransaction.');
     expect($messages->dueForCharger($chargerId))->toBe([]);
 
     $retry = $messages->dueForCharger($chargerId, time() + 2)[0];
     expect($retry['start_message_id'])->toBe($transaction['start_message_id'])
         ->and($retry['start_attempts'])->toBe(1)
         ->and($retry['last_error'])->toBe('CSMS did not acknowledge StartTransaction.');
+});
+
+it('stops retrying StartTransaction after the configured attempts', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $messages = new Ocpp16TransactionMessageRepository($database);
+    $start = $messages->queueStart($chargerId, 1, 1, 'attempt-limited-start', ['connectorId' => 1]);
+    $messages->queueStop($chargerId, 'attempt-limited-start', ['meterStop' => 1000]);
+
+    $messages->recordFailure($start['id'], 'start', 2, 0, 'CSMS returned CALLERROR.');
+    expect($messages->dueForCharger($chargerId))->toHaveCount(1);
+    $messages->recordFailure($start['id'], 'start', 2, 0, 'CSMS returned CALLERROR.');
+
+    $failed = $messages->find($chargerId, 'attempt-limited-start');
+    expect($failed['start_status'])->toBe('discarded')
+        ->and($failed['stop_status'])->toBe('discarded')
+        ->and($failed['start_attempts'])->toBe(2)
+        ->and($messages->dueForCharger($chargerId))->toBe([]);
+});
+
+it('stops retrying StopTransaction after the configured attempts', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $messages = new Ocpp16TransactionMessageRepository($database);
+    $start = $messages->queueStart($chargerId, 1, 1, 'attempt-limited-stop', ['connectorId' => 1]);
+    $messages->markStartDelivered($start['id'], 4538);
+    $messages->queueStop($chargerId, '4538', ['meterStop' => 1000]);
+
+    $messages->recordFailure($start['id'], 'stop', 2, 0, 'CSMS returned CALLERROR.');
+    expect($messages->dueForCharger($chargerId))->toHaveCount(1);
+    $messages->recordFailure($start['id'], 'stop', 2, 0, 'CSMS returned CALLERROR.');
+
+    $failed = $messages->find($chargerId, 'attempt-limited-stop');
+    expect($failed['stop_status'])->toBe('discarded')
+        ->and($failed['stop_attempts'])->toBe(2)
+        ->and($messages->dueForCharger($chargerId))->toBe([]);
 });
 
 it('finds a queued start by its CSMS transaction ID when queuing stop', function (): void {
@@ -96,4 +132,62 @@ it('retains a stop message for a transaction restored from before the outbox mig
     expect($stop['start_status'])->toBe('delivered')
         ->and($stop['transaction_id'])->toBe(4537)
         ->and($stop['stop_status'])->toBe('pending');
+});
+
+it('migrates existing OCPP 1.6 transaction messages to support discarded attempts', function (): void {
+    $directory = sys_get_temp_dir() . '/charger-ocpp16-message-migration-' . bin2hex(random_bytes(6));
+    mkdir($directory, 0775, true);
+    $databasePath = $directory . '/emulator.sqlite';
+
+    try {
+        $database = Database::connect($databasePath);
+        $chargerId = (new ChargerRepository($database))->createDefault();
+        $database->exec('DROP TABLE ocpp16_transaction_message');
+        $database->exec(<<<'SQL'
+            CREATE TABLE ocpp16_transaction_message (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                charger_id INTEGER NOT NULL REFERENCES charger(id) ON DELETE CASCADE,
+                evse_id INTEGER NOT NULL CHECK (evse_id > 0),
+                connector_id INTEGER NOT NULL CHECK (connector_id > 0),
+                local_transaction_id TEXT NOT NULL,
+                start_message_id TEXT NOT NULL UNIQUE,
+                start_payload TEXT NOT NULL,
+                start_status TEXT NOT NULL DEFAULT 'pending' CHECK (start_status IN ('pending', 'delivered')),
+                transaction_id INTEGER,
+                start_attempts INTEGER NOT NULL DEFAULT 0 CHECK (start_attempts >= 0),
+                start_next_attempt_at INTEGER,
+                stop_message_id TEXT UNIQUE,
+                stop_payload TEXT,
+                stop_status TEXT CHECK (stop_status IS NULL OR stop_status IN ('pending', 'delivered')),
+                stop_attempts INTEGER NOT NULL DEFAULT 0 CHECK (stop_attempts >= 0),
+                stop_next_attempt_at INTEGER,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (charger_id, local_transaction_id)
+            )
+            SQL);
+        $insert = $database->prepare(<<<'SQL'
+            INSERT INTO ocpp16_transaction_message (
+                charger_id, evse_id, connector_id, local_transaction_id,
+                start_message_id, start_payload, created_at
+            ) VALUES (:charger_id, 1, 1, 'migration-pending', 'migration-message-id', '{}', '2026-12-03T08:00:00Z')
+            SQL);
+        $insert->execute(['charger_id' => $chargerId]);
+        unset($database);
+
+        $database = Database::connect($databasePath);
+        $messages = new Ocpp16TransactionMessageRepository($database);
+        $pending = $messages->find($chargerId, 'migration-pending');
+        $database->exec("UPDATE ocpp16_transaction_message SET start_status = 'discarded' WHERE local_transaction_id = 'migration-pending'");
+
+        expect($pending['start_status'])->toBe('pending')
+            ->and($messages->find($chargerId, 'migration-pending')['start_status'])->toBe('discarded');
+    } finally {
+        foreach ([$databasePath, $databasePath . '-wal', $databasePath . '-shm'] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+        rmdir($directory);
+    }
 });

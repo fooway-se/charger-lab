@@ -117,6 +117,15 @@ final class Ocpp16TransactionMessageRepository
         return $row === false ? null : $this->decode($row);
     }
 
+    public function findById(int $id): ?array
+    {
+        $statement = $this->database->prepare('SELECT * FROM ocpp16_transaction_message WHERE id = :id');
+        $statement->execute(['id' => $id]);
+        $row = $statement->fetch();
+
+        return $row === false ? null : $this->decode($row);
+    }
+
     public function findForTransaction(int $chargerId, string $transactionId): ?array
     {
         $statement = $this->database->prepare(<<<'SQL'
@@ -176,7 +185,14 @@ final class Ocpp16TransactionMessageRepository
         }
     }
 
-    public function recordFailure(int $id, string $stage, int $retryInterval, string $error): void
+    public function recordFailure(
+        int $id,
+        string $stage,
+        int $maxAttempts,
+        int $retryInterval,
+        string $error,
+        ?int $now = null,
+    ): bool
     {
         if (!in_array($stage, ['start', 'stop'], true)) {
             throw new RuntimeException('The queued OCPP 1.6 transaction message stage is invalid.');
@@ -184,18 +200,48 @@ final class Ocpp16TransactionMessageRepository
 
         $attemptsColumn = $stage . '_attempts';
         $nextAttemptColumn = $stage . '_next_attempt_at';
+        $statusColumn = $stage . '_status';
+        $select = $this->database->prepare("SELECT {$attemptsColumn} FROM ocpp16_transaction_message WHERE id = :id AND {$statusColumn} = 'pending'");
+        $select->execute(['id' => $id]);
+        $attemptCount = $select->fetchColumn();
+        if ($attemptCount === false) {
+            return false;
+        }
+
+        $nextAttempts = (int) $attemptCount + 1;
+        $discarded = $nextAttempts >= max(1, $maxAttempts);
+        $nextAttemptAt = $discarded ? null : ($now ?? time()) + max(0, $retryInterval);
+        if ($discarded && $stage === 'start') {
+            $statement = $this->database->prepare(<<<'SQL'
+                UPDATE ocpp16_transaction_message
+                SET start_attempts = :attempts, start_status = 'discarded', start_next_attempt_at = NULL,
+                    stop_status = CASE WHEN stop_status = 'pending' THEN 'discarded' ELSE stop_status END,
+                    stop_next_attempt_at = CASE WHEN stop_status = 'pending' THEN NULL ELSE stop_next_attempt_at END,
+                    last_error = :last_error
+                WHERE id = :id AND start_status = 'pending'
+                SQL);
+            $statement->execute(['id' => $id, 'attempts' => $nextAttempts, 'last_error' => $error]);
+
+            return $statement->rowCount() === 1;
+        }
+
         $statement = $this->database->prepare(<<<SQL
             UPDATE ocpp16_transaction_message
-            SET {$attemptsColumn} = {$attemptsColumn} + 1,
+            SET {$attemptsColumn} = :attempts,
                 {$nextAttemptColumn} = :next_attempt_at,
+                {$statusColumn} = :status,
                 last_error = :last_error
-            WHERE id = :id
+            WHERE id = :id AND {$statusColumn} = 'pending'
             SQL);
         $statement->execute([
             'id' => $id,
-            'next_attempt_at' => time() + max(0, $retryInterval),
+            'attempts' => $nextAttempts,
+            'next_attempt_at' => $nextAttemptAt,
+            'status' => $discarded ? 'discarded' : 'pending',
             'last_error' => $error,
         ]);
+
+        return $discarded && $statement->rowCount() === 1;
     }
 
     private function decode(array $row): array

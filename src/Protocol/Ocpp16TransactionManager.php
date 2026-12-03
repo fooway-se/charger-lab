@@ -840,13 +840,41 @@ final class Ocpp16TransactionManager
         try {
             return ($this->request)($chargerId, $action, $payload, $messageId);
         } catch (Throwable $exception) {
+            $maxAttempts = $this->deviceModelSettings->getInteger(
+                $chargerId,
+                'Ocpp16TransactionMessageAttempts',
+                3,
+                1,
+            );
             $retryInterval = $this->deviceModelSettings->getInteger(
                 $chargerId,
                 'Ocpp16TransactionMessageRetryInterval',
                 60,
                 0,
             );
-            $this->transactionMessages->recordFailure($queueId, $stage, $retryInterval, $exception->getMessage());
+            $discarded = $this->transactionMessages->recordFailure(
+                $queueId,
+                $stage,
+                $maxAttempts,
+                $retryInterval,
+                $exception->getMessage(),
+            );
+            if ($discarded && $stage === 'start') {
+                $message = $this->transactionMessages->findById($queueId);
+                if ($message !== null) {
+                    $session = $this->outletSessions->find($chargerId, $message['evse_id'], $message['connector_id']);
+                    if ($session !== null && $session['connector_status'] === 'Occupied'
+                        && $session['transaction_id'] === $message['local_transaction_id']) {
+                        $this->outletSessions->clearToken(
+                            $chargerId,
+                            $message['evse_id'],
+                            $message['connector_id'],
+                            $message['local_transaction_id'],
+                            $session['seq_no'] + 1,
+                        );
+                    }
+                }
+            }
 
             throw $exception;
         }

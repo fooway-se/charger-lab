@@ -483,6 +483,13 @@ final class Database
 
     private static function migrateOcpp16TransactionMessages(PDO $pdo): void
     {
+        $schema = $pdo->query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ocpp16_transaction_message'")->fetchColumn();
+        $needsDiscardedStatusMigration = is_string($schema) && !str_contains($schema, "'discarded'");
+        if ($needsDiscardedStatusMigration) {
+            $pdo->exec('DROP INDEX IF EXISTS ocpp16_transaction_message_pending');
+            $pdo->exec('ALTER TABLE ocpp16_transaction_message RENAME TO ocpp16_transaction_message_legacy');
+        }
+
         $pdo->exec(<<<'SQL'
             CREATE TABLE IF NOT EXISTS ocpp16_transaction_message (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -492,13 +499,13 @@ final class Database
                 local_transaction_id TEXT NOT NULL,
                 start_message_id TEXT NOT NULL UNIQUE,
                 start_payload TEXT NOT NULL,
-                start_status TEXT NOT NULL DEFAULT 'pending' CHECK (start_status IN ('pending', 'delivered')),
+                start_status TEXT NOT NULL DEFAULT 'pending' CHECK (start_status IN ('pending', 'delivered', 'discarded')),
                 transaction_id INTEGER,
                 start_attempts INTEGER NOT NULL DEFAULT 0 CHECK (start_attempts >= 0),
                 start_next_attempt_at INTEGER,
                 stop_message_id TEXT UNIQUE,
                 stop_payload TEXT,
-                stop_status TEXT CHECK (stop_status IS NULL OR stop_status IN ('pending', 'delivered')),
+                stop_status TEXT CHECK (stop_status IS NULL OR stop_status IN ('pending', 'delivered', 'discarded')),
                 stop_attempts INTEGER NOT NULL DEFAULT 0 CHECK (stop_attempts >= 0),
                 stop_next_attempt_at INTEGER,
                 last_error TEXT,
@@ -506,6 +513,25 @@ final class Database
                 UNIQUE (charger_id, local_transaction_id)
             )
             SQL);
+
+        if ($needsDiscardedStatusMigration) {
+            $pdo->exec(<<<'SQL'
+                INSERT INTO ocpp16_transaction_message (
+                    id, charger_id, evse_id, connector_id, local_transaction_id,
+                    start_message_id, start_payload, start_status, transaction_id,
+                    start_attempts, start_next_attempt_at, stop_message_id, stop_payload,
+                    stop_status, stop_attempts, stop_next_attempt_at, last_error, created_at
+                )
+                SELECT
+                    id, charger_id, evse_id, connector_id, local_transaction_id,
+                    start_message_id, start_payload, start_status, transaction_id,
+                    start_attempts, start_next_attempt_at, stop_message_id, stop_payload,
+                    stop_status, stop_attempts, stop_next_attempt_at, last_error, created_at
+                FROM ocpp16_transaction_message_legacy
+                SQL);
+            $pdo->exec('DROP TABLE ocpp16_transaction_message_legacy');
+        }
+
         $pdo->exec('CREATE INDEX IF NOT EXISTS ocpp16_transaction_message_pending ON ocpp16_transaction_message (charger_id, start_status, start_next_attempt_at, stop_status, stop_next_attempt_at, id)');
     }
 
