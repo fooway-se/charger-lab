@@ -87,6 +87,99 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             ->and($statusCall[3]['connectorId'] ?? null)->toBe(1)
             ->and($statusCall[3]['errorCode'] ?? null)->toBe('NoError')
             ->and($statusCall[3]['status'] ?? null)->toBe('Available');
+
+        [, $plugHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/outlet/plug-in",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($plugHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 vehicle should plug in.');
+
+        [$authorizeBody, $authorizeHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/authorize",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1, 'rfid_token' => 'OCPP16-TAG'], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        $authorizeResponse = is_string($authorizeBody) ? json_decode($authorizeBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        expect(!str_contains($authorizeHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 CSMS should authorize the RFID tag.')
+            ->and($authorizeResponse['result']['idTagInfo']['status'] ?? null)->toBe('Accepted');
+
+        [, $unplugHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/outlet/unplug",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($unplugHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 transaction should stop when the vehicle unplugs.');
+
+        [$completedStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+        $completedState = is_string($completedStateBody) ? json_decode($completedStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        $completedCharger = $completedState['chargers'][0] ?? [];
+        $completedMessages = array_map(
+            static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+            array_values(array_filter($completedCharger['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+        );
+        $authorizeCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'Authorize'))[0] ?? [];
+        $startTransactionCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StartTransaction'))[0] ?? [];
+        $meterValuesCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'MeterValues'))[0] ?? [];
+        $stopTransactionCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'))[0] ?? [];
+
+        expect($authorizeCall[3]['idTag'] ?? null)->toBe('OCPP16-TAG')
+            ->and(array_key_exists('idToken', $authorizeCall[3] ?? []))->toBeFalse()
+            ->and($startTransactionCall[3]['connectorId'] ?? null)->toBe(1)
+            ->and($startTransactionCall[3]['idTag'] ?? null)->toBe('OCPP16-TAG')
+            ->and($startTransactionCall[3]['meterStart'] ?? null)->toBeInt()
+            ->and($meterValuesCall[3]['connectorId'] ?? null)->toBe(1)
+            ->and($meterValuesCall[3]['transactionId'] ?? null)->toBe(1)
+            ->and($meterValuesCall[3]['meterValue'][0]['sampledValue'][0]['value'] ?? null)->toBeString()
+            ->and($stopTransactionCall[3]['transactionId'] ?? null)->toBe(1)
+            ->and($stopTransactionCall[3]['meterStop'] ?? null)->toBeInt()
+            ->and($completedCharger['outlets'][0]['connector_status'] ?? null)->toBe('Available')
+            ->and($completedCharger['outlets'][0]['transaction_id'] ?? null)->toBeNull();
+
+        [$preauthorizeBody, $preauthorizeHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/authorize",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1, 'rfid_token' => 'OCPP16-AUTH-FIRST'], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        $preauthorizeResponse = is_string($preauthorizeBody) ? json_decode($preauthorizeBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        expect(!str_contains($preauthorizeHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 CSMS should authorize before vehicle connection.')
+            ->and($preauthorizeResponse['result']['idTagInfo']['status'] ?? null)->toBe('Accepted');
+
+        [, $authorizedPlugHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/outlet/plug-in",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($authorizedPlugHeaders[0] ?? '', '200'))->toBeFalse('The authorized OCPP 1.6 vehicle should start its transaction when it plugs in.');
+
+        [$localStopBody, $localStopHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/authorize",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1, 'rfid_token' => 'OCPP16-AUTH-FIRST'], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        $localStopResponse = is_string($localStopBody) ? json_decode($localStopBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        expect(!str_contains($localStopHeaders[0] ?? '', '200'))->toBeFalse('The matching RFID should stop the active OCPP 1.6 transaction.')
+            ->and($localStopResponse['result']['status'] ?? null)->toBe('Unplugged');
+
+        [$finalStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+        $finalState = is_string($finalStateBody) ? json_decode($finalStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        $finalCharger = $finalState['chargers'][0] ?? [];
+        $finalMessages = array_map(
+            static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+            array_values(array_filter($finalCharger['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+        );
+        $startCalls = array_values(array_filter($finalMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StartTransaction'));
+        $stopCalls = array_values(array_filter($finalMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'));
+
+        expect($startCalls[1][3]['idTag'] ?? null)->toBe('OCPP16-AUTH-FIRST')
+            ->and($stopCalls[1][3]['reason'] ?? null)->toBe('Local')
+            ->and($finalCharger['outlets'][0]['connector_status'] ?? null)->toBe('Available');
     } finally {
         if (is_resource($app)) {
             stopProcess($app);

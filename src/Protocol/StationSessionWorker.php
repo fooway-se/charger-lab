@@ -56,6 +56,8 @@ final class StationSessionWorker
 
     private readonly OutletTransactionManager $outletTransactions;
 
+    private readonly Ocpp16TransactionManager $ocpp16Transactions;
+
     private readonly LogRetrievalManager $logRetrievals;
 
     /** @var array<int, true> */
@@ -109,6 +111,19 @@ final class StationSessionWorker
             function (int $chargerId, int $evseId, int $connectorId, string $status): void {
                 $this->sendStatusNotification($chargerId, $evseId, $connectorId, $status);
             },
+        );
+        $this->ocpp16Transactions = new Ocpp16TransactionManager(
+            $this->chargers,
+            $this->outletSessions,
+            $this->availability,
+            $this->resets,
+            $this->deviceModelSettings,
+            $this->meterValueReporter,
+            fn (int $chargerId, string $action, array $payload): array => $this->createOcppClient($chargerId)->request($action, $payload),
+            function (int $chargerId, int $evseId, int $connectorId, string $status): void {
+                $this->sendStatusNotification($chargerId, $evseId, $connectorId, $status);
+            },
+            fn (int $chargerId): bool => $this->firmwareBlocksNewSessions($chargerId),
         );
         $this->logRetrievals = new LogRetrievalManager($this->logs);
     }
@@ -182,7 +197,9 @@ final class StationSessionWorker
         }
 
         if ($command['action'] === 'LocalStop') {
-            $result = $this->outletTransactions->localStop($chargerId, $command['payload']);
+            $result = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6'
+                ? $this->ocpp16Transactions->localStop($chargerId, $command['payload'])
+                : $this->outletTransactions->localStop($chargerId, $command['payload']);
             $this->commands->complete($command['id'], $result);
 
             return;
@@ -209,10 +226,17 @@ final class StationSessionWorker
         if (!$isOfflinePhysicalAction) {
             $this->ensureOcppConnection($chargerId, $charger, $command['action']);
         }
+        $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
         $outletResult = match ($command['action']) {
-            'PlugIn' => $this->outletTransactions->plugIn($chargerId, $command['payload']),
-            'Unplug' => $this->outletTransactions->unplug($chargerId, $command['payload']),
-            'SetChargingState' => $this->outletTransactions->setChargingState($chargerId, $command['payload']),
+            'PlugIn' => $isOcpp16
+                ? $this->ocpp16Transactions->plugIn($chargerId, $command['payload'])
+                : $this->outletTransactions->plugIn($chargerId, $command['payload']),
+            'Unplug' => $isOcpp16
+                ? $this->ocpp16Transactions->unplug($chargerId, $command['payload'])
+                : $this->outletTransactions->unplug($chargerId, $command['payload']),
+            'SetChargingState' => $isOcpp16
+                ? $this->ocpp16Transactions->setChargingState($chargerId, $command['payload'])
+                : $this->outletTransactions->setChargingState($chargerId, $command['payload']),
             'RemoteStart' => $this->outletTransactions->remoteStart($chargerId, $command['payload']),
             'RemoteStop' => $this->outletTransactions->remoteStop($chargerId, $command['payload']),
             default => null,
@@ -232,8 +256,10 @@ final class StationSessionWorker
             $this->sessions[$chargerId]['boot_payload'] = $payload;
         }
 
-        $result = $this->createOcppClient($chargerId)->request($command['action'], $payload);
-        if ($command['action'] === 'Authorize'
+        $result = $isOcpp16 && $command['action'] === 'Authorize'
+            ? $this->ocpp16Transactions->authorize($chargerId, $payload, is_array($requestedOutlet) ? $requestedOutlet : null)
+            : $this->createOcppClient($chargerId)->request($command['action'], $payload);
+        if (!$isOcpp16 && $command['action'] === 'Authorize'
             && ($result['idTokenInfo']['status'] ?? null) === 'Accepted'
             && is_array($requestedOutlet)) {
             $this->outletTransactions->attachAuthorizedToken($chargerId, $requestedOutlet, $payload['idToken']);
@@ -455,28 +481,34 @@ final class StationSessionWorker
                     return true;
                 }
 
-                if ($this->outletTransactions->expireRemoteStart($chargerId) || $this->outletTransactions->expireAuthorizationFirstStart($chargerId)) {
-                    return true;
-                }
+                if ($session['protocol_version'] === 'ocpp1.6') {
+                    if ($this->ocpp16Transactions->expireAuthorizationFirstStart($chargerId)) {
+                        return true;
+                    }
+                } else {
+                    if ($this->outletTransactions->expireRemoteStart($chargerId) || $this->outletTransactions->expireAuthorizationFirstStart($chargerId)) {
+                        return true;
+                    }
 
-                if ($this->transactionEventDelivery->deliverPending($chargerId)) {
-                    return true;
-                }
+                    if ($this->transactionEventDelivery->deliverPending($chargerId)) {
+                        return true;
+                    }
 
-                if ($this->meterValueReporter->sendPeriodic($chargerId)) {
-                    return true;
-                }
+                    if ($this->meterValueReporter->sendPeriodic($chargerId)) {
+                        return true;
+                    }
 
-                if ($this->meterValueReporter->sendClockAligned($chargerId)) {
-                    return true;
-                }
+                    if ($this->meterValueReporter->sendClockAligned($chargerId)) {
+                        return true;
+                    }
 
-                if ($this->meterValueReporter->sampleTransactionEnd($chargerId)) {
-                    return true;
-                }
+                    if ($this->meterValueReporter->sampleTransactionEnd($chargerId)) {
+                        return true;
+                    }
 
-                if ($this->transactionEventDelivery->deliverPending($chargerId)) {
-                    return true;
+                    if ($this->transactionEventDelivery->deliverPending($chargerId)) {
+                        return true;
+                    }
                 }
 
             } catch (Throwable $exception) {
