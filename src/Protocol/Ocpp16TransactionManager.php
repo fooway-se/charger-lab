@@ -8,6 +8,7 @@ use ChargerEmulator\Domain\OutletMap;
 use ChargerEmulator\Storage\AvailabilityRepository;
 use ChargerEmulator\Storage\ChargerRepository;
 use ChargerEmulator\Storage\DeviceModelSettingsRepository;
+use ChargerEmulator\Storage\OcppCommandRepository;
 use ChargerEmulator\Storage\OutletSessionRepository;
 use ChargerEmulator\Storage\ResetRepository;
 use Closure;
@@ -29,6 +30,7 @@ final class Ocpp16TransactionManager
 
     public function __construct(
         private readonly ChargerRepository $chargers,
+        private readonly OcppCommandRepository $commands,
         private readonly OutletSessionRepository $outletSessions,
         private readonly AvailabilityRepository $availability,
         private readonly ResetRepository $resets,
@@ -48,6 +50,25 @@ final class Ocpp16TransactionManager
         $evseId = $this->requiredOutletId($payload, 'evseId');
         $connectorId = $this->requiredOutletId($payload, 'connectorId');
         $session = $this->outletSessions->find($chargerId, $evseId, $connectorId);
+        if ($session !== null && $session['remote_start_pending']) {
+            $transactionId = $session['transaction_id'];
+            if (!is_string($transactionId)) {
+                throw new RuntimeException('The remote-start transaction is missing its pending ID.');
+            }
+            $this->outletSessions->markRemoteStartConnected(
+                $chargerId,
+                $evseId,
+                $connectorId,
+                $transactionId,
+                $session['seq_no'] + 1,
+            );
+            $session = $this->outletSessions->find($chargerId, $evseId, $connectorId);
+            if ($session === null) {
+                throw new RuntimeException('The remote-start transaction could not be reloaded.');
+            }
+
+            return $this->startTransaction($chargerId, $session);
+        }
         if ($session !== null && $session['authorization_pending']) {
             $transactionId = $session['transaction_id'];
             if (!is_string($transactionId)) {
@@ -238,6 +259,126 @@ final class Ocpp16TransactionManager
     public function expireAuthorizationFirstStart(int $chargerId): bool
     {
         $dueSessions = $this->outletSessions->dueAuthorizationFirstStarts($chargerId, gmdate(DATE_ATOM));
+        if ($dueSessions === []) {
+            return false;
+        }
+        $session = $dueSessions[0];
+        $this->outletSessions->markAvailable(
+            $chargerId,
+            $session['evse_id'],
+            $session['connector_id'],
+            $session['transaction_id'],
+            $session['meter_wh'],
+        );
+        ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Available');
+
+        return true;
+    }
+
+    public function requestRemoteStart(int $chargerId, array $payload): array
+    {
+        $idTag = $payload['idTag'] ?? null;
+        $requestedConnector = $payload['connectorId'] ?? null;
+        if (!is_string($idTag) || trim($idTag) === '' || strlen($idTag) > 20
+            || ($requestedConnector !== null && (!is_int($requestedConnector) || $requestedConnector < 0))
+            || $this->resets->blocksNewTransactions($chargerId)
+            || ($this->firmwareBlocksNewSessions)($chargerId)) {
+            return ['status' => 'Rejected'];
+        }
+
+        $charger = $this->chargers->get($chargerId);
+        if ($charger === null) {
+            return ['status' => 'Rejected'];
+        }
+        foreach ((new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets() as $outlet) {
+            if (is_int($requestedConnector) && $requestedConnector > 0 && $outlet['number'] !== $requestedConnector) {
+                continue;
+            }
+            $session = $this->outletSessions->find($chargerId, $outlet['evse_id'], $outlet['connector_id']);
+            if ($session === null || $session['connector_status'] !== 'Available' || $session['transaction_id'] !== null
+                || !$this->availability->canStartTransaction($chargerId, $outlet['evse_id'], $outlet['connector_id'])) {
+                continue;
+            }
+
+            $this->commands->enqueue($chargerId, 'RemoteStart', [
+                'idTag' => $idTag,
+                'evseId' => $outlet['evse_id'],
+                'connectorId' => $outlet['connector_id'],
+            ]);
+
+            return ['status' => 'Accepted'];
+        }
+
+        return ['status' => 'Rejected'];
+    }
+
+    public function remoteStart(int $chargerId, array $payload): array
+    {
+        $evseId = $this->requiredOutletId($payload, 'evseId');
+        $connectorId = $this->requiredOutletId($payload, 'connectorId');
+        $idTag = $payload['idTag'] ?? null;
+        $session = $this->outletSessions->find($chargerId, $evseId, $connectorId);
+        if (!is_string($idTag) || $session === null || $session['connector_status'] !== 'Available'
+            || $session['transaction_id'] !== null || !$this->availability->canStartTransaction($chargerId, $evseId, $connectorId)
+            || $this->resets->blocksNewTransactions($chargerId) || ($this->firmwareBlocksNewSessions)($chargerId)) {
+            return ['status' => 'Rejected'];
+        }
+
+        $timeout = $this->deviceModelSettings->getInteger($chargerId, 'EVConnectionTimeOut', 30, 1);
+        $this->outletSessions->beginRemoteStart(
+            $chargerId,
+            $evseId,
+            $connectorId,
+            $this->chargers->nextTransactionId($chargerId),
+            $idTag,
+            gmdate(DATE_ATOM, time() + $timeout),
+        );
+        ($this->sendStatusNotification)($chargerId, $evseId, $connectorId, 'Occupied');
+
+        return ['status' => 'AwaitingVehicle'];
+    }
+
+    public function requestRemoteStop(int $chargerId, array $payload): array
+    {
+        $transactionId = $payload['transactionId'] ?? null;
+        if (!is_int($transactionId) || $transactionId < 0) {
+            return ['status' => 'Rejected'];
+        }
+        $session = $this->outletSessions->findByTransactionId($chargerId, (string) $transactionId);
+        if ($session === null || $session['connector_status'] !== 'Occupied' || $session['id_token'] === null
+            || $session['remote_start_pending'] || $session['authorization_pending']) {
+            return ['status' => 'Rejected'];
+        }
+
+        $this->commands->enqueue($chargerId, 'RemoteStop', [
+            'transactionId' => (string) $transactionId,
+            'evseId' => $session['evse_id'],
+            'connectorId' => $session['connector_id'],
+        ]);
+
+        return ['status' => 'Accepted'];
+    }
+
+    public function remoteStop(int $chargerId, array $payload): array
+    {
+        $transactionId = $payload['transactionId'] ?? null;
+        $evseId = $this->requiredOutletId($payload, 'evseId');
+        $connectorId = $this->requiredOutletId($payload, 'connectorId');
+        $session = $this->outletSessions->find($chargerId, $evseId, $connectorId);
+        if (!is_string($transactionId) || $session === null || $session['transaction_id'] !== $transactionId
+            || $session['id_token'] === null || $session['remote_start_pending']) {
+            return ['status' => 'Rejected'];
+        }
+
+        return $this->unplug($chargerId, [
+            'evseId' => $evseId,
+            'connectorId' => $connectorId,
+        ], 'Remote');
+    }
+
+    public function expireRemoteStart(int $chargerId): bool
+    {
+        $dueSessions = $this->outletSessions->dueRemoteStarts($chargerId, gmdate(DATE_ATOM));
         if ($dueSessions === []) {
             return false;
         }

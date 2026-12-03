@@ -20,6 +20,8 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             'MOCK_CSMS_PORT' => (string) $mockCsmsPort,
             'MOCK_CSMS_PROTOCOL_VERSION' => 'ocpp1.6',
             'MOCK_CSMS_HEARTBEAT_INTERVAL' => '30',
+            'MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP' => '1',
+            'MOCK_CSMS_SEND_OCPP16_REMOTE_STOP_AFTER_REMOTE_START' => '1',
         ]);
         waitUntilAvailable($mockCsmsPort);
         $worker = startProcess([PHP_BINARY, __DIR__ . '/../bin/station-worker.php'], [
@@ -178,8 +180,52 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         $stopCalls = array_values(array_filter($finalMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'));
 
         expect($startCalls[1][3]['idTag'] ?? null)->toBe('OCPP16-AUTH-FIRST')
-            ->and($stopCalls[1][3]['reason'] ?? null)->toBe('Local')
-            ->and($finalCharger['outlets'][0]['connector_status'] ?? null)->toBe('Available');
+            ->and($stopCalls[1][3]['reason'] ?? null)->toBe('Local');
+
+        $remoteStartDeadline = microtime(true) + 2;
+        do {
+            [$remoteStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $remoteState = is_string($remoteStateBody) ? json_decode($remoteStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $remoteOutlet = $remoteState['chargers'][0]['outlets'][0] ?? [];
+            if (($remoteOutlet['remote_start_pending'] ?? false) === true) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $remoteStartDeadline);
+
+        expect($remoteOutlet['remote_start_pending'] ?? false)->toBeTrue('OCPP 1.6 RemoteStartTransaction should wait for the vehicle to connect.');
+
+        [, $remotePlugHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/outlet/plug-in",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($remotePlugHeaders[0] ?? '', '200'))->toBeFalse('The remotely started OCPP 1.6 vehicle should start a transaction when it plugs in.');
+
+        $remoteStopDeadline = microtime(true) + 2;
+        do {
+            [$remoteStopStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $remoteStopState = is_string($remoteStopStateBody) ? json_decode($remoteStopStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $remoteStopCharger = $remoteStopState['chargers'][0] ?? [];
+            $remoteStopOutlet = $remoteStopCharger['outlets'][0] ?? [];
+            if (($remoteStopOutlet['connector_status'] ?? null) === 'Available'
+                && ($remoteStopOutlet['transaction_id'] ?? null) === null) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $remoteStopDeadline);
+
+        $remoteStopMessages = array_map(
+            static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+            array_values(array_filter($remoteStopCharger['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+        );
+        $remoteStartCalls = array_values(array_filter($remoteStopMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StartTransaction'));
+        $remoteStopCalls = array_values(array_filter($remoteStopMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'));
+
+        expect($remoteStopOutlet['connector_status'] ?? null)->toBe('Available')
+            ->and($remoteStartCalls[2][3]['idTag'] ?? null)->toBe('REMOTE-16')
+            ->and($remoteStopCalls[2][3]['reason'] ?? null)->toBe('Remote');
     } finally {
         if (is_resource($app)) {
             stopProcess($app);

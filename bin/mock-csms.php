@@ -318,6 +318,33 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
             sendConfiguredFirmwareUpdate($client, 'after-transaction-' . $call[1]);
         }
     }
+
+    if ($ocpp16 && $action === 'StopTransaction'
+        && ($call[3]['reason'] ?? null) === 'Local'
+        && getenv('MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP') === '1'
+        && !$session->ocpp16RemoteStartSent) {
+        $session->ocpp16RemoteStartSent = true;
+        $messageId = 'mock-csms-ocpp16-remote-start-' . $call[1];
+        $remoteStartCall = json_encode([2, $messageId, 'RemoteStartTransaction', [
+            'connectorId' => 1,
+            'idTag' => 'REMOTE-16',
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $remoteStartCall);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 RemoteStartTransaction station response', [3, 4]);
+    }
+
+    if ($ocpp16 && $action === 'StartTransaction'
+        && ($call[3]['idTag'] ?? null) === 'REMOTE-16'
+        && getenv('MOCK_CSMS_SEND_OCPP16_REMOTE_STOP_AFTER_REMOTE_START') === '1'
+        && !$session->ocpp16RemoteStopSent) {
+        $session->ocpp16RemoteStopSent = true;
+        $messageId = 'mock-csms-ocpp16-remote-stop-' . $call[1];
+        $remoteStopCall = json_encode([2, $messageId, 'RemoteStopTransaction', [
+            'transactionId' => $result['transactionId'],
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $remoteStopCall);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 RemoteStopTransaction station response', [3, 4]);
+    }
 }
 
 function nextBasicAuthConnectionNumber(): int
@@ -1444,6 +1471,10 @@ final class MockCsmsSession
     public bool $serverCallSent = false;
 
     public bool $remoteStartSent = false;
+
+    public bool $ocpp16RemoteStartSent = false;
+
+    public bool $ocpp16RemoteStopSent = false;
 
     public bool $changeAvailabilitySent = false;
 

@@ -114,6 +114,7 @@ final class StationSessionWorker
         );
         $this->ocpp16Transactions = new Ocpp16TransactionManager(
             $this->chargers,
+            $this->commands,
             $this->outletSessions,
             $this->availability,
             $this->resets,
@@ -237,8 +238,12 @@ final class StationSessionWorker
             'SetChargingState' => $isOcpp16
                 ? $this->ocpp16Transactions->setChargingState($chargerId, $command['payload'])
                 : $this->outletTransactions->setChargingState($chargerId, $command['payload']),
-            'RemoteStart' => $this->outletTransactions->remoteStart($chargerId, $command['payload']),
-            'RemoteStop' => $this->outletTransactions->remoteStop($chargerId, $command['payload']),
+            'RemoteStart' => $isOcpp16
+                ? $this->ocpp16Transactions->remoteStart($chargerId, $command['payload'])
+                : $this->outletTransactions->remoteStart($chargerId, $command['payload']),
+            'RemoteStop' => $isOcpp16
+                ? $this->ocpp16Transactions->remoteStop($chargerId, $command['payload'])
+                : $this->outletTransactions->remoteStop($chargerId, $command['payload']),
             default => null,
         };
         if ($outletResult !== null) {
@@ -482,7 +487,8 @@ final class StationSessionWorker
                 }
 
                 if ($session['protocol_version'] === 'ocpp1.6') {
-                    if ($this->ocpp16Transactions->expireAuthorizationFirstStart($chargerId)) {
+                    if ($this->ocpp16Transactions->expireRemoteStart($chargerId)
+                        || $this->ocpp16Transactions->expireAuthorizationFirstStart($chargerId)) {
                         return true;
                     }
                 } else {
@@ -848,9 +854,27 @@ final class StationSessionWorker
                 );
             },
             function (string $action, array $payload) use ($deviceModel, $baseReport, $changeAvailability, $remoteStart, $remoteStop, $reset, $transactionStatus, $triggerMessage, $networkProfile, $unlockConnector, $dataTransfer, $customerInformation, $clearCache, $localListVersion, $sendLocalList, $chargerId): ?array {
-                $deviceModelResponse = $deviceModel->processVariableAction($action, $payload);
+                $charger = $this->chargers->get($chargerId);
+                $isOcpp16 = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6';
+                $deviceModelResponse = $isOcpp16 ? null : $deviceModel->processVariableAction($action, $payload);
                 if ($deviceModelResponse !== null) {
                     return $deviceModelResponse;
+                }
+
+                if ($isOcpp16 && $action === 'RemoteStartTransaction') {
+                    return $this->ocpp16Transactions->requestRemoteStart($chargerId, $payload);
+                }
+
+                if ($isOcpp16 && $action === 'RemoteStopTransaction') {
+                    return $this->ocpp16Transactions->requestRemoteStop($chargerId, $payload);
+                }
+
+                if ($isOcpp16 && $action === 'Reset') {
+                    if (!in_array($payload['type'] ?? null, ['Soft', 'Hard'], true)) {
+                        return ['status' => 'Rejected'];
+                    }
+
+                    return $reset->requestReset(['type' => 'Immediate']);
                 }
 
                 if ($action === 'GetBaseReport') {
@@ -1310,7 +1334,11 @@ final class StationSessionWorker
                 }
                 $outletSession = $this->outletSessions->find($chargerId, $evseId, $connectorId);
                 $ocpp16Status = $status === 'Occupied'
-                    ? (($outletSession['id_token'] ?? null) === null ? 'Preparing' : 'Charging')
+                    ? (($outletSession['id_token'] ?? null) === null
+                        || ($outletSession['remote_start_pending'] ?? false)
+                        || ($outletSession['authorization_pending'] ?? false)
+                        ? 'Preparing'
+                        : 'Charging')
                     : $status;
                 $this->createOcppClient($chargerId)->request('StatusNotification', [
                     'connectorId' => $outletNumber,
