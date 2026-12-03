@@ -21,4 +21,12 @@ final class TlsPolicy
     {
         return preg_match('/(?:unsupported protocol|protocol version|no protocols available)/i', $message) === 1;
     }
+
+    public static function isCertificateVerificationFailure(string $message): bool
+    {
+        return preg_match(
+            '/(?:certificate verify failed|self-signed certificate|unable to (?:get|verify) .*certificate|certificate has expired|certificate is not yet valid|peer certificate.*(?:did not match|does not match)|hostname mismatch|no subject alternative name matching)/i',
+            $message,
+        ) === 1;
+    }
 }

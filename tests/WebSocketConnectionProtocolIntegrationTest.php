@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use ChargerEmulator\Protocol\OcppProtocolException;
+use ChargerEmulator\Protocol\TlsCertificateException;
 use ChargerEmulator\Protocol\TlsVersionException;
 use ChargerEmulator\Protocol\WebSocketConnection;
 use ChargerEmulator\Domain\CertificateManagementManager;
@@ -266,7 +267,7 @@ it('rejects an untrusted WSS certificate', function (): void {
         set_error_handler(static fn (int $severity): bool => $severity === E_WARNING, E_WARNING);
         try {
             expect(fn () => new WebSocketConnection("wss://127.0.0.1:{$peer[0]}/", timeoutSeconds: 2))
-                ->toThrow(RuntimeException::class, 'Could not connect to CSMS');
+                ->toThrow(TlsCertificateException::class, 'certificate');
         } finally {
             restore_error_handler();
         }

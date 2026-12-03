@@ -69,6 +69,9 @@ final class StationSessionWorker
     /** @var array<int, true> */
     private array $tlsVersionSecurityEventPending = [];
 
+    /** @var array<int, true> */
+    private array $tlsCertificateSecurityEventPending = [];
+
     /** @var array<int, 'Soft'|'Hard'> */
     private array $ocpp16ResetTypes = [];
 
@@ -169,6 +172,8 @@ final class StationSessionWorker
         } catch (Throwable $exception) {
             if ($exception instanceof TlsVersionException) {
                 $this->tlsVersionSecurityEventPending[$chargerId] = true;
+            } elseif ($exception instanceof TlsCertificateException) {
+                $this->tlsCertificateSecurityEventPending[$chargerId] = true;
             }
             $csmsRejectedMessage = $this->isOcppCallError($exception);
             $retryWaiting = $exception instanceof TransactionEventRetryPendingException;
@@ -388,6 +393,7 @@ final class StationSessionWorker
             );
         }
         $this->sendPendingTlsVersionSecurityEvent($chargerId);
+        $this->sendPendingTlsCertificateSecurityEvent($chargerId);
     }
 
     private function queueDueBootRetries(): void
@@ -464,6 +470,7 @@ final class StationSessionWorker
                         );
                     }
                     $this->sendPendingTlsVersionSecurityEvent($chargerId);
+                    $this->sendPendingTlsCertificateSecurityEvent($chargerId);
                     $this->sessions[$chargerId]['next_heartbeat_at'] = microtime(true) + $session['heartbeat_interval'];
                     $this->chargers->setConnectionStatus($chargerId, 'Connected');
                     $session = $this->sessions[$chargerId];
@@ -569,6 +576,8 @@ final class StationSessionWorker
             } catch (Throwable $exception) {
                 if ($exception instanceof TlsVersionException) {
                     $this->tlsVersionSecurityEventPending[$chargerId] = true;
+                } elseif ($exception instanceof TlsCertificateException) {
+                    $this->tlsCertificateSecurityEventPending[$chargerId] = true;
                 }
                 $this->logs->record($chargerId, 'system', 'Session', $exception->getMessage());
                 if (!$this->isOcppCallError($exception) && !($exception instanceof TransactionEventRetryPendingException)) {
@@ -2028,6 +2037,16 @@ final class StationSessionWorker
 
         $this->sendSecurityEventNotification($chargerId, 'InvalidTLSVersion');
         unset($this->tlsVersionSecurityEventPending[$chargerId]);
+    }
+
+    private function sendPendingTlsCertificateSecurityEvent(int $chargerId): void
+    {
+        if (!isset($this->tlsCertificateSecurityEventPending[$chargerId])) {
+            return;
+        }
+
+        $this->sendSecurityEventNotification($chargerId, 'InvalidCentralSystemCertificate');
+        unset($this->tlsCertificateSecurityEventPending[$chargerId]);
     }
 
     private function sendTriggeredTransactionEvent(int $chargerId, array $session): void

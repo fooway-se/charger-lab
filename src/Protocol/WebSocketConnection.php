@@ -159,6 +159,9 @@ final class WebSocketConnection implements Connection
             if ($secure && TlsPolicy::isVersionNegotiationFailure($errorMessage . ' ' . $streamWarning . ' ' . $exception->getMessage())) {
                 throw new TlsVersionException('The CSMS rejected the minimum TLS version supported by this station emulator.', $errorNumber, $exception);
             }
+            if ($secure && TlsPolicy::isCertificateVerificationFailure($errorMessage . ' ' . $streamWarning . ' ' . $exception->getMessage())) {
+                throw new TlsCertificateException('The CSMS presented an invalid TLS server certificate.', $errorNumber, $exception);
+            }
 
             throw $exception;
         } finally {
