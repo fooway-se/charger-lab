@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Serves a local OCPP 2.0.1 WebSocket endpoint for emulator development.
+ * Serves local OCPP 2.0.1 and OCPP 1.6J WebSocket sessions for emulator development.
  */
 $port = (int) (getenv('MOCK_CSMS_PORT') ?: 9000);
 $certificatePath = getenv('MOCK_CSMS_TLS_CERTIFICATE') ?: '';
@@ -18,7 +18,7 @@ if (!is_resource($server)) {
     exit(1);
 }
 
-$mockSubprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1';
+$mockSubprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1 + ocpp1.6';
 fwrite(STDOUT, "Mock CSMS listening on 0.0.0.0:{$port} ({$mockSubprotocol})\n");
 
 while ($client = @stream_socket_accept($server, -1)) {
@@ -59,21 +59,24 @@ function serveClient($client): void
         return;
     }
 
-    $stationKey = acceptWebSocketUpgrade($client, $requestLine);
-    if ($stationKey === null) {
+    $webSocketSession = acceptWebSocketUpgrade($client, $requestLine);
+    if ($webSocketSession === null) {
         return;
     }
+    $stationKey = $webSocketSession['stationKey'];
+    $protocolVersion = $webSocketSession['protocolVersion'];
 
     $connectionNumber = nextStationConnectionNumber();
     $pathSegments = explode('/', trim($stationKey, '/'));
     $stationIdentity = rawurldecode((string) end($pathSegments));
-    if (getenv('MOCK_CSMS_STATUS_ON_RECONNECT') === '1'
+    if ($protocolVersion === 'ocpp2.0.1'
+        && getenv('MOCK_CSMS_STATUS_ON_RECONNECT') === '1'
         && $connectionNumber > 1
         && $stationIdentity === (getenv('MOCK_CSMS_STATUS_STATION_IDENTITY') ?: '')) {
         sendTransactionStatusOnReconnect($client, (string) getenv('MOCK_CSMS_STATUS_TRANSACTION_ID'));
     }
 
-    serveOcppSession($client, $requestLine, $stationKey);
+    serveOcppSession($client, $requestLine, $stationKey, $protocolVersion);
 }
 
 function nextStationConnectionNumber(): int
@@ -140,7 +143,7 @@ function sendTransactionStatusOnReconnect($client, string $transactionId): void
     }
 }
 
-function acceptWebSocketUpgrade($client, string $requestLine): ?string
+function acceptWebSocketUpgrade($client, string $requestLine): ?array
 {
     $headers = [];
     $requestParts = explode(' ', trim($requestLine));
@@ -172,8 +175,12 @@ function acceptWebSocketUpgrade($client, string $requestLine): ?string
 
     $key = $headers['sec-websocket-key'] ?? '';
     $protocols = array_map('trim', explode(',', $headers['sec-websocket-protocol'] ?? ''));
-    $subprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1';
-    if ($key === '' || !in_array($subprotocol, ['ocpp2.0.1', 'ocpp1.6'], true) || !in_array($subprotocol, $protocols, true)) {
+    $configuredSubprotocol = getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: '';
+    $supportedSubprotocols = ['ocpp2.0.1', 'ocpp1.6'];
+    $subprotocol = $configuredSubprotocol !== ''
+        ? $configuredSubprotocol
+        : (array_values(array_intersect($protocols, $supportedSubprotocols))[0] ?? '');
+    if ($key === '' || !in_array($subprotocol, $supportedSubprotocols, true) || !in_array($subprotocol, $protocols, true)) {
         fwrite($client, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
         return null;
     }
@@ -186,13 +193,14 @@ function acceptWebSocketUpgrade($client, string $requestLine): ?string
     writeAll($client, $response);
     fwrite(STDOUT, 'Connected ' . trim($requestLine) . "\n");
 
-    return $stationKey;
+    return ['stationKey' => $stationKey, 'protocolVersion' => $subprotocol];
 }
 
-function serveOcppSession($client, string $requestLine, string $stationKey): void
+function serveOcppSession($client, string $requestLine, string $stationKey, string $protocolVersion): void
 {
     $session = new MockCsmsSession(
         $stationKey,
+        $protocolVersion,
         getenv('MOCK_CSMS_BOOT_COUNT_PATH') ?: '',
         (int) (getenv('MOCK_CSMS_PENDING_BOOT_COUNT') ?: 0),
     );
@@ -232,7 +240,7 @@ function serveOcppSession($client, string $requestLine, string $stationKey): voi
 function handleStationCall($client, string $payload, array $call, MockCsmsSession $session): void
 {
     $action = $call[2] ?? '';
-    $ocpp16 = (getenv('MOCK_CSMS_PROTOCOL_VERSION') ?: 'ocpp2.0.1') === 'ocpp1.6';
+    $ocpp16 = $session->protocolVersion === 'ocpp1.6';
     if ($action === 'TransactionEvent' && (($call[3]['triggerReason'] ?? null) === 'MeterValueClock')) {
         fwrite(STDOUT, 'MeterValueClock TransactionEvent: ' . $payload . "\n");
     }
@@ -309,6 +317,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendCallAfterRejectedBoot($client, $call, $result);
     }
 
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_CHANGE_AVAILABILITY') === '1') {
+        sendOcpp16ChangeAvailabilityScenario($client, $call[1]);
+    }
+
     if ($action === 'TransactionEvent') {
         triggerTransactionEventAfterStart($client, $payload, $call, $session);
         $sentPath = getenv('MOCK_CSMS_UPDATE_FIRMWARE_SENT_PATH') ?: '';
@@ -357,6 +369,48 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         && !$session->ocpp16ResetSent) {
         $session->ocpp16ResetSent = true;
         sendResetCall($client, 'mock-csms-ocpp16-reset-' . $call[1], 'Hard');
+    }
+}
+
+function sendOcpp16ChangeAvailabilityScenario($client, string $bootCallId): void
+{
+    foreach (['Inoperative', 'Operative'] as $index => $type) {
+        $messageId = 'mock-csms-ocpp16-change-availability-' . $bootCallId . '-' . $index;
+        $call = json_encode([2, $messageId, 'ChangeAvailability', [
+            'connectorId' => 1,
+            'type' => $type,
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $call);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 ChangeAvailability station response');
+    }
+
+    if (getenv('MOCK_CSMS_SEND_OCPP16_UNLOCK_CONNECTOR') === '1') {
+        $messageId = 'mock-csms-ocpp16-unlock-connector-' . $bootCallId;
+        $call = json_encode([2, $messageId, 'UnlockConnector', [
+            'connectorId' => 1,
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $call);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 UnlockConnector station response');
+    }
+
+    if (getenv('MOCK_CSMS_SEND_OCPP16_TRIGGER_STATUS') === '1') {
+        $messageId = 'mock-csms-ocpp16-trigger-status-' . $bootCallId;
+        $call = json_encode([2, $messageId, 'TriggerMessage', [
+            'requestedMessage' => 'StatusNotification',
+            'connectorId' => 1,
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $call);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 TriggerMessage station response');
+    }
+
+    if (getenv('MOCK_CSMS_SEND_OCPP16_TRIGGER_METER_VALUES') === '1') {
+        $messageId = 'mock-csms-ocpp16-trigger-meter-values-' . $bootCallId;
+        $call = json_encode([2, $messageId, 'TriggerMessage', [
+            'requestedMessage' => 'MeterValues',
+            'connectorId' => 1,
+        ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $call);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 TriggerMessage MeterValues station response');
     }
 }
 
@@ -1509,6 +1563,7 @@ final class MockCsmsSession
 
     public function __construct(
         public readonly string $stationKey,
+        public readonly string $protocolVersion,
         public readonly string $bootCountPath,
         public readonly int $pendingBootCount,
     ) {

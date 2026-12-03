@@ -466,6 +466,39 @@ final class Ocpp16TransactionManager
         return false;
     }
 
+    public function sendTriggeredMeterValues(int $chargerId, ?int $requestedConnectorId): bool
+    {
+        $measurands = MeterMeasurands::parse($this->deviceModelSettings->get($chargerId, 'Measurands') ?? '');
+        if ($measurands === null || $measurands === []) {
+            return false;
+        }
+
+        foreach ($this->outletSessions->allForCharger($chargerId) as $session) {
+            if ($requestedConnectorId !== null && $requestedConnectorId > 0
+                && $this->ocpp16ConnectorId($chargerId, $session['evse_id'], $session['connector_id']) !== $requestedConnectorId) {
+                continue;
+            }
+            $powerW = SimulatedMeter::powerForOutlet($session);
+            $payload = [
+                'connectorId' => $this->ocpp16ConnectorId($chargerId, $session['evse_id'], $session['connector_id']),
+                'meterValue' => $this->ocpp16MeterValues(
+                    $this->meterValueReporter->value(
+                        $session['meter_wh'],
+                        'Trigger',
+                        measurands: $measurands,
+                        powerW: $powerW,
+                    ),
+                ),
+            ];
+            if (is_string($session['transaction_id']) && ctype_digit($session['transaction_id'])) {
+                $payload['transactionId'] = (int) $session['transaction_id'];
+            }
+            ($this->request)($chargerId, 'MeterValues', $payload);
+        }
+
+        return true;
+    }
+
     public function stopForReset(int $chargerId, array $session, string $reason): void
     {
         $transactionId = $session['transaction_id'];
@@ -535,22 +568,10 @@ final class Ocpp16TransactionManager
         ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Occupied');
         $meterValues = $this->meterValueReporter->beginTransactionValue($chargerId, $session['meter_wh']);
         if ($meterValues !== null) {
-            foreach ($meterValues as &$meterValue) {
-                foreach ($meterValue['sampledValue'] as &$sample) {
-                    $unit = $sample['unitOfMeasure']['unit'] ?? null;
-                    unset($sample['unitOfMeasure']);
-                    $sample['value'] = (string) $sample['value'];
-                    if (is_string($unit)) {
-                        $sample['unit'] = $unit;
-                    }
-                }
-                unset($sample);
-            }
-            unset($meterValue);
             ($this->request)($chargerId, 'MeterValues', [
                 'connectorId' => $this->ocpp16ConnectorId($chargerId, $session['evse_id'], $session['connector_id']),
                 'transactionId' => $transactionId,
-                'meterValue' => $meterValues,
+                'meterValue' => $this->ocpp16MeterValues($meterValues),
             ]);
         }
 
@@ -570,6 +591,24 @@ final class Ocpp16TransactionManager
         }
 
         throw new RuntimeException('The requested outlet is not part of the charger topology.');
+    }
+
+    private function ocpp16MeterValues(array $meterValues): array
+    {
+        foreach ($meterValues as &$meterValue) {
+            foreach ($meterValue['sampledValue'] as &$sample) {
+                $unit = $sample['unitOfMeasure']['unit'] ?? null;
+                unset($sample['unitOfMeasure']);
+                $sample['value'] = (string) $sample['value'];
+                if (is_string($unit)) {
+                    $sample['unit'] = $unit;
+                }
+            }
+            unset($sample);
+        }
+        unset($meterValue);
+
+        return $meterValues;
     }
 
     private function requiredOutletId(array $payload, string $key): int

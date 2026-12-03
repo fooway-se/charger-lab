@@ -21,8 +21,11 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         $mockCsms = startProcess([PHP_BINARY, __DIR__ . '/../bin/mock-csms.php'], [
             'PATH' => (string) getenv('PATH'),
             'MOCK_CSMS_PORT' => (string) $mockCsmsPort,
-            'MOCK_CSMS_PROTOCOL_VERSION' => 'ocpp1.6',
             'MOCK_CSMS_HEARTBEAT_INTERVAL' => '30',
+            'MOCK_CSMS_SEND_OCPP16_CHANGE_AVAILABILITY' => '1',
+            'MOCK_CSMS_SEND_OCPP16_UNLOCK_CONNECTOR' => '1',
+            'MOCK_CSMS_SEND_OCPP16_TRIGGER_STATUS' => '1',
+            'MOCK_CSMS_SEND_OCPP16_TRIGGER_METER_VALUES' => '1',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP' => '1',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_STOP_AFTER_REMOTE_START' => '1',
             'MOCK_CSMS_SEND_OCPP16_RESET_AFTER_START_TAG' => 'RESET-16',
@@ -94,6 +97,56 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             ->and($statusCall[3]['errorCode'] ?? null)->toBe('NoError')
             ->and($statusCall[3]['status'] ?? null)->toBe('Available');
 
+        $availabilityDeadline = microtime(true) + 2;
+        do {
+            [$availabilityStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $availabilityState = is_string($availabilityStateBody) ? json_decode($availabilityStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $availabilityEntries = $availabilityState['chargers'][0]['entries'] ?? [];
+            $availabilityResponses = array_values(array_filter(array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'ChangeAvailability')),
+            ), static fn (array $message): bool => ($message[0] ?? null) === 3));
+            $unlockResponses = array_values(array_filter(array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'UnlockConnector')),
+            ), static fn (array $message): bool => ($message[0] ?? null) === 3));
+            $triggerResponses = array_values(array_filter(array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'TriggerMessage')),
+            ), static fn (array $message): bool => ($message[0] ?? null) === 3));
+            $statusCallsForTrigger = array_values(array_filter(array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'StatusNotification')),
+            ), static fn (array $message): bool => ($message[0] ?? null) === 2));
+            $meterCallsForTrigger = array_values(array_filter(array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'MeterValues')),
+            ), static fn (array $message): bool => ($message[0] ?? null) === 2));
+            if (count($availabilityResponses) >= 2 && count($unlockResponses) >= 1
+                && count($triggerResponses) >= 1 && count($statusCallsForTrigger) >= 4
+                && count($meterCallsForTrigger) >= 1) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $availabilityDeadline);
+
+        expect(array_column(array_column($availabilityResponses, 2), 'status'))->toBe(['Accepted', 'Accepted']);
+        expect($unlockResponses[0][2]['status'] ?? null)->toBe('Unlocked');
+        $triggerStatusCall = $statusCallsForTrigger[array_key_last($statusCallsForTrigger)] ?? [];
+        expect($triggerResponses[0][2]['status'] ?? null)->toBe('Accepted')
+            ->and($triggerStatusCall[3]['connectorId'] ?? null)->toBe(1)
+            ->and($triggerStatusCall[3]['status'] ?? null)->toBe('Available')
+            ->and(array_key_exists('evseId', $triggerStatusCall[3] ?? []))->toBeFalse()
+            ->and(array_key_exists('connectorStatus', $triggerStatusCall[3] ?? []))->toBeFalse();
+        expect($meterCallsForTrigger[0][3]['connectorId'] ?? null)->toBe(1)
+            ->and(array_key_exists('evseId', $meterCallsForTrigger[0][3] ?? []))->toBeFalse()
+            ->and($meterCallsForTrigger[0][3]['meterValue'][0]['sampledValue'][0]['context'] ?? null)->toBe('Trigger');
+        $availabilityStatusCalls = array_values(array_filter(array_map(
+            static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+            array_values(array_filter($availabilityEntries, static fn (array $entry): bool => $entry['direction'] === 'outgoing' && $entry['action'] === 'StatusNotification')),
+        ), static fn (array $message): bool => ($message[0] ?? null) === 2));
+        expect(array_column(array_column($availabilityStatusCalls, 3), 'status'))->toContain('Unavailable')->toContain('Available');
+
         [, $plugHeaders] = request(
             "http://127.0.0.1:{$appPort}/api/outlet/plug-in",
             'POST',
@@ -150,7 +203,9 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         );
         $authorizeCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'Authorize'))[0] ?? [];
         $startTransactionCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StartTransaction'))[0] ?? [];
-        $meterValuesCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'MeterValues'))[0] ?? [];
+        $meterValuesCall = array_values(array_filter($completedMessages, static fn (array $message): bool =>
+            ($message[2] ?? null) === 'MeterValues' && ($message[3]['transactionId'] ?? null) === 1
+        ))[0] ?? [];
         $stopTransactionCall = array_values(array_filter($completedMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'))[0] ?? [];
 
         expect($authorizeCall[3]['idTag'] ?? null)->toBe('OCPP16-TAG')

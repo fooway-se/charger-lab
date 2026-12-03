@@ -876,6 +876,60 @@ final class StationSessionWorker
                     return $this->ocpp16Transactions->requestRemoteStop($chargerId, $payload);
                 }
 
+                if ($isOcpp16 && $action === 'ChangeAvailability') {
+                    $connectorId = $payload['connectorId'] ?? null;
+                    $type = $payload['type'] ?? null;
+                    if (!is_int($connectorId) || $connectorId < 0
+                        || !is_string($type) || !in_array($type, ['Operative', 'Inoperative'], true)) {
+                        return ['status' => 'Rejected'];
+                    }
+                    $availabilityPayload = ['operationalStatus' => $type];
+                    if ($connectorId > 0) {
+                        if ($charger === null) {
+                            return ['status' => 'Rejected'];
+                        }
+                        $outlet = null;
+                        foreach ((new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets() as $candidate) {
+                            if ($candidate['number'] === $connectorId) {
+                                $outlet = $candidate;
+                                break;
+                            }
+                        }
+                        if ($outlet === null) {
+                            return ['status' => 'Rejected'];
+                        }
+                        $availabilityPayload['evse'] = [
+                            'id' => $outlet['evse_id'],
+                            'connectorId' => $outlet['connector_id'],
+                        ];
+                    }
+
+                    return $changeAvailability->requestChange($availabilityPayload);
+                }
+
+                if ($isOcpp16 && $action === 'UnlockConnector') {
+                    $connectorId = $payload['connectorId'] ?? null;
+                    if (!is_int($connectorId) || $connectorId < 1 || $charger === null) {
+                        return ['status' => 'UnlockFailed'];
+                    }
+                    $outlet = null;
+                    foreach ((new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets() as $candidate) {
+                        if ($candidate['number'] === $connectorId) {
+                            $outlet = $candidate;
+                            break;
+                        }
+                    }
+                    if ($outlet === null) {
+                        return ['status' => 'UnlockFailed'];
+                    }
+                    $result = $unlockConnector->unlock([
+                        'evseId' => $outlet['evse_id'],
+                        'connectorId' => $outlet['connector_id'],
+                    ]);
+
+                    return ['status' => ($result['status'] ?? null) === 'Unlocked' ? 'Unlocked' : 'UnlockFailed'];
+                }
+
                 if ($isOcpp16 && $action === 'Reset') {
                     $resetType = $payload['type'] ?? null;
                     if (!in_array($resetType, ['Soft', 'Hard'], true)) {
@@ -884,6 +938,37 @@ final class StationSessionWorker
                     $this->ocpp16ResetTypes[$chargerId] = $resetType;
 
                     return $reset->requestReset(['type' => 'Immediate']);
+                }
+
+                if ($isOcpp16 && $action === 'TriggerMessage') {
+                    $requestedMessage = $payload['requestedMessage'] ?? null;
+                    if ($requestedMessage === 'TransactionEvent') {
+                        return ['status' => 'NotImplemented'];
+                    }
+                    if (in_array($requestedMessage, ['StatusNotification', 'MeterValues'], true)
+                        && array_key_exists('connectorId', $payload)) {
+                        $connectorId = $payload['connectorId'];
+                        if (!is_int($connectorId) || $connectorId < 0 || $charger === null) {
+                            return ['status' => 'Rejected'];
+                        }
+                        if ($connectorId > 0) {
+                            $outlet = null;
+                            foreach ((new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets() as $candidate) {
+                                if ($candidate['number'] === $connectorId) {
+                                    $outlet = $candidate;
+                                    break;
+                                }
+                            }
+                            if ($outlet === null) {
+                                return ['status' => 'Rejected'];
+                            }
+                            $payload['evse'] = [
+                                'id' => $outlet['evse_id'],
+                                'connectorId' => $outlet['connector_id'],
+                            ];
+                        }
+                        unset($payload['connectorId']);
+                    }
                 }
 
                 if ($action === 'GetBaseReport') {
@@ -1034,6 +1119,38 @@ final class StationSessionWorker
                     if (($response['status'] ?? null) === 'Accepted') {
                         if ($triggerMessage->takeHeartbeatRequest()) {
                             $this->sendHeartbeat($chargerId);
+                        }
+
+                        $charger = $this->chargers->get($chargerId);
+                        if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+                            if ($triggerMessage->takeFirmwareStatusNotificationRequest()) {
+                                $update = $this->firmwareUpdates?->current($chargerId);
+                                $state = $update['state'] ?? 'Idle';
+                                $status = match ($state) {
+                                    'DownloadScheduled', 'Downloading', 'Downloaded', 'DownloadFailed',
+                                    'InstallationFailed', 'Installing', 'Installed' => $state,
+                                    'InstallScheduled' => 'InstallationRequested',
+                                    'InstallRebooting' => 'Installing',
+                                    default => 'Idle',
+                                };
+                                $this->createOcppClient($chargerId)->request('FirmwareStatusNotification', ['status' => $status]);
+                            }
+
+                            foreach ($triggerMessage->takeStatusNotifications() as $statusNotification) {
+                                $this->sendStatusNotification(
+                                    $chargerId,
+                                    $statusNotification['evseId'],
+                                    $statusNotification['connectorId'],
+                                    $statusNotification['connectorStatus'],
+                                );
+                            }
+
+                            if (($_payload['requestedMessage'] ?? null) === 'MeterValues') {
+                                $connectorId = is_int($_payload['connectorId'] ?? null) ? $_payload['connectorId'] : null;
+                                $this->ocpp16Transactions->sendTriggeredMeterValues($chargerId, $connectorId);
+                            }
+
+                            return;
                         }
 
                         if ($triggerMessage->takeFirmwareStatusNotificationRequest()) {
