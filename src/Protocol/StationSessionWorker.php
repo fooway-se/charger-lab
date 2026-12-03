@@ -66,6 +66,9 @@ final class StationSessionWorker
     /** @var array<int, true> */
     private array $tlsVersionSecurityEventPending = [];
 
+    /** @var array<int, 'Soft'|'Hard'> */
+    private array $ocpp16ResetTypes = [];
+
     public function __construct(
         private readonly ChargerRepository $chargers,
         private readonly ExchangeRepository $logs,
@@ -754,6 +757,7 @@ final class StationSessionWorker
     {
         if ($this->resets->isReconnecting($chargerId)) {
             $this->resets->complete($chargerId);
+            unset($this->ocpp16ResetTypes[$chargerId]);
         }
 
         $bootStatus = is_string($bootNotificationResponse['status'] ?? null) ? $bootNotificationResponse['status'] : 'Unknown response';
@@ -873,9 +877,11 @@ final class StationSessionWorker
                 }
 
                 if ($isOcpp16 && $action === 'Reset') {
-                    if (!in_array($payload['type'] ?? null, ['Soft', 'Hard'], true)) {
+                    $resetType = $payload['type'] ?? null;
+                    if (!in_array($resetType, ['Soft', 'Hard'], true)) {
                         return ['status' => 'Rejected'];
                     }
+                    $this->ocpp16ResetTypes[$chargerId] = $resetType;
 
                     return $reset->requestReset(['type' => 'Immediate']);
                 }
@@ -1249,7 +1255,16 @@ final class StationSessionWorker
                 return false;
             }
 
-            $this->outletTransactions->endTransaction($chargerId, $activeSessions[0], 'ImmediateReset', 'ImmediateReset');
+            if (($this->sessions[$chargerId]['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+                $resetType = $this->ocpp16ResetTypes[$chargerId] ?? 'Hard';
+                $this->ocpp16Transactions->stopForReset(
+                    $chargerId,
+                    $activeSessions[0],
+                    $resetType === 'Soft' ? 'SoftReset' : 'HardReset',
+                );
+            } else {
+                $this->outletTransactions->endTransaction($chargerId, $activeSessions[0], 'ImmediateReset', 'ImmediateReset');
+            }
 
             return true;
         }

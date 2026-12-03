@@ -319,6 +319,11 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         }
     }
 
+    if ($ocpp16 && $action === 'StartTransaction'
+        && ($call[3]['idTag'] ?? null) === (getenv('MOCK_CSMS_SEND_OCPP16_RESET_AFTER_START_TAG') ?: '')) {
+        $session->ocpp16ResetTransactionId = $result['transactionId'];
+    }
+
     if ($ocpp16 && $action === 'StopTransaction'
         && ($call[3]['reason'] ?? null) === 'Local'
         && getenv('MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP') === '1'
@@ -344,6 +349,14 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         writeFrame($client, 0x1, $remoteStopCall);
         waitForStationResponse($client, $messageId, 'OCPP 1.6 RemoteStopTransaction station response', [3, 4]);
+    }
+
+    if ($ocpp16 && $action === 'MeterValues'
+        && ($call[3]['transactionId'] ?? null) === $session->ocpp16ResetTransactionId
+        && $session->ocpp16ResetTransactionId !== null
+        && !$session->ocpp16ResetSent) {
+        $session->ocpp16ResetSent = true;
+        sendResetCall($client, 'mock-csms-ocpp16-reset-' . $call[1], 'Hard');
     }
 }
 
@@ -1475,6 +1488,10 @@ final class MockCsmsSession
     public bool $ocpp16RemoteStartSent = false;
 
     public bool $ocpp16RemoteStopSent = false;
+
+    public bool $ocpp16ResetSent = false;
+
+    public ?int $ocpp16ResetTransactionId = null;
 
     public bool $changeAvailabilitySent = false;
 

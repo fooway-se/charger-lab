@@ -25,6 +25,7 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             'MOCK_CSMS_HEARTBEAT_INTERVAL' => '30',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP' => '1',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_STOP_AFTER_REMOTE_START' => '1',
+            'MOCK_CSMS_SEND_OCPP16_RESET_AFTER_START_TAG' => 'RESET-16',
         ]);
         waitUntilAvailable($mockCsmsPort);
         $worker = startProcess([PHP_BINARY, __DIR__ . '/../bin/station-worker.php'], [
@@ -250,6 +251,40 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         expect($remoteStopOutlet['connector_status'] ?? null)->toBe('Available')
             ->and($remoteStartCalls[2][3]['idTag'] ?? null)->toBe('REMOTE-16')
             ->and($remoteStopCalls[2][3]['reason'] ?? null)->toBe('Remote');
+
+        [, $resetPlugHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/outlet/plug-in",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($resetPlugHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 vehicle should plug in before the reset test.');
+        [, $resetAuthorizeHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/authorize",
+            'POST',
+            json_encode(['charger_id' => $chargerId, 'outlet_number' => 1, 'rfid_token' => 'RESET-16'], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect(!str_contains($resetAuthorizeHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 CSMS should authorize the vehicle before reset.');
+
+        $resetDeadline = microtime(true) + 3;
+        do {
+            [$resetStateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+            $resetState = is_string($resetStateBody) ? json_decode($resetStateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+            $resetCharger = $resetState['chargers'][0] ?? [];
+            $resetMessages = array_map(
+                static fn (array $entry): array => json_decode($entry['message'], true, flags: JSON_THROW_ON_ERROR),
+                array_values(array_filter($resetCharger['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
+            );
+            $resetStopCalls = array_values(array_filter($resetMessages, static fn (array $message): bool => ($message[2] ?? null) === 'StopTransaction'));
+            if (count($resetStopCalls) >= 4) {
+                break;
+            }
+            usleep(20_000);
+        } while (microtime(true) < $resetDeadline);
+
+        expect($resetStopCalls[3][3]['reason'] ?? null)->toBe('HardReset')
+            ->and(array_filter($resetMessages, static fn (array $message): bool => ($message[2] ?? null) === 'TransactionEvent'))->toBe([]);
     } finally {
         if (is_resource($app)) {
             stopProcess($app);

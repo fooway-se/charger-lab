@@ -466,6 +466,36 @@ final class Ocpp16TransactionManager
         return false;
     }
 
+    public function stopForReset(int $chargerId, array $session, string $reason): void
+    {
+        $transactionId = $session['transaction_id'];
+        if ($session['connector_status'] === 'Occupied' && is_string($transactionId)
+            && ctype_digit($transactionId) && $session['id_token'] !== null) {
+            $meterStop = $session['meter_wh']
+                + ($session['suspended_by'] === null ? self::SIMULATED_SESSION_ENERGY_WH : 0);
+            ($this->request)($chargerId, 'StopTransaction', [
+                'transactionId' => (int) $transactionId,
+                'timestamp' => gmdate(DATE_ATOM),
+                'meterStop' => $meterStop,
+                'reason' => $reason,
+                'idTag' => $session['id_token'],
+            ]);
+        } else {
+            $meterStop = $session['meter_wh'];
+        }
+
+        if (is_string($transactionId)) {
+            $this->outletSessions->markAvailable(
+                $chargerId,
+                $session['evse_id'],
+                $session['connector_id'],
+                $transactionId,
+                $meterStop,
+            );
+        }
+        ($this->sendStatusNotification)($chargerId, $session['evse_id'], $session['connector_id'], 'Unavailable');
+    }
+
     private function startTransaction(int $chargerId, array $session): array
     {
         $pendingTransactionId = $session['transaction_id'];
