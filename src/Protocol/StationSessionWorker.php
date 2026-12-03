@@ -1149,10 +1149,38 @@ final class StationSessionWorker
                 }
 
                 if ($action === 'InstallCertificate') {
+                    if ($isOcpp16 && ($payload['certificateType'] ?? null) === 'CentralSystemRootCertificate') {
+                        $payload['certificateType'] = 'CSMSRootCertificate';
+                    }
+
                     return $this->certificateManagement?->install($chargerId, $payload);
                 }
 
                 if ($action === 'GetInstalledCertificateIds') {
+                    if ($isOcpp16) {
+                        $certificateType = $payload['certificateType'] ?? null;
+                        if (!is_string($certificateType)) {
+                            return ['status' => 'NotFound'];
+                        }
+                        if ($certificateType === 'CentralSystemRootCertificate') {
+                            $certificateType = 'CSMSRootCertificate';
+                        }
+                        $response = $this->certificateManagement?->getInstalledCertificateIds($chargerId, [
+                            'certificateType' => [$certificateType],
+                        ]);
+                        if (!is_array($response) || ($response['status'] ?? null) !== 'Accepted') {
+                            return ['status' => $response['status'] ?? 'NotFound'];
+                        }
+
+                        return [
+                            'status' => 'Accepted',
+                            'certificateHashData' => array_values(array_map(
+                                static fn (array $chain): array => $chain['certificateHashData'],
+                                $response['certificateHashDataChain'] ?? [],
+                            )),
+                        ];
+                    }
+
                     return $this->certificateManagement?->getInstalledCertificateIds($chargerId, $payload);
                 }
 
@@ -1187,6 +1215,15 @@ final class StationSessionWorker
                     if ($password !== null) {
                         $this->chargers->setCsmsPassword($chargerId, $password);
                         $this->reconnectAfterBasicAuthPasswordChange($chargerId);
+                    }
+
+                    return;
+                }
+
+                if ($action === 'InstallCertificate') {
+                    $securityEvent = $this->certificateManagement?->takePendingSecurityEvent();
+                    if (is_string($securityEvent)) {
+                        $this->sendSecurityEventNotification($chargerId, $securityEvent);
                     }
 
                     return;

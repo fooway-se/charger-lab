@@ -28,6 +28,8 @@ final class CertificateManagementManager
         'SHA512' => 'sha512',
     ];
 
+    private ?string $pendingSecurityEvent = null;
+
     public function __construct(private readonly OcppCertificateRepository $certificates)
     {
     }
@@ -49,6 +51,10 @@ final class CertificateManagementManager
 
         $parsed = $this->parseRootCertificate($certificate);
         if ($parsed === null) {
+            if ($certificateType === 'CSMSRootCertificate') {
+                $this->pendingSecurityEvent = 'InvalidCentralSystemCertificate';
+            }
+
             return ['status' => 'Rejected'];
         }
 
@@ -64,6 +70,14 @@ final class CertificateManagementManager
         }
 
         return ['status' => 'Accepted'];
+    }
+
+    public function takePendingSecurityEvent(): ?string
+    {
+        $event = $this->pendingSecurityEvent;
+        $this->pendingSecurityEvent = null;
+
+        return $event;
     }
 
     public function getInstalledCertificateIds(int $chargerId, array $payload): array

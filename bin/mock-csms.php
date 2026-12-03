@@ -353,6 +353,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendOcpp16SignedFirmwareUpdateScenario($client, $call[1]);
     }
 
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_CERTIFICATE_FLOW') === '1') {
+        sendOcpp16CertificateManagementScenario($client, $call[1]);
+    }
+
     if ($ocpp16 && $action === 'StartTransaction'
         && ($call[3]['idTag'] ?? null) === 'OCPP16-TAG'
         && getenv('MOCK_CSMS_SEND_OCPP16_CLEAR_CACHE_AFTER_START') === '1') {
@@ -595,6 +599,58 @@ function sendOcpp16SignedFirmwareUpdateScenario($client, string $bootCallId): vo
         }
         file_put_contents($sentPath, 'sent', LOCK_EX);
     }
+}
+
+function sendOcpp16CertificateManagementScenario($client, string $bootCallId): void
+{
+    $rootPath = getenv('MOCK_CSMS_OCPP16_ROOT_CERTIFICATE_PATH') ?: '';
+    $rootCertificate = $rootPath === '' ? false : file_get_contents($rootPath);
+    $invalidCertificate = getenv('MOCK_CSMS_OCPP16_INVALID_CERTIFICATE') ?: '';
+    if (!is_string($rootCertificate) || $rootCertificate === '' || $invalidCertificate === '') {
+        throw new RuntimeException('OCPP 1.6 certificate flow configuration is incomplete.');
+    }
+
+    $send = static function (string $suffix, string $action, array $payload, string $label) use ($client, $bootCallId): ?array {
+        $messageId = 'mock-csms-ocpp16-cert-' . $bootCallId . '-' . $suffix;
+        $call = json_encode([2, $messageId, $action, $payload], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        fwrite(STDOUT, $action . ' CSMS call: ' . $call . "\n");
+        writeFrame($client, 0x1, $call);
+
+        return waitForStationResponse($client, $messageId, 'OCPP 1.6 ' . $label . ' station response');
+    };
+
+    $send('install-manufacturer', 'InstallCertificate', [
+        'certificateType' => 'ManufacturerRootCertificate',
+        'certificate' => $rootCertificate,
+    ], 'Install ManufacturerRootCertificate');
+    $manufacturerCertificates = $send('get-manufacturer', 'GetInstalledCertificateIds', [
+        'certificateType' => 'ManufacturerRootCertificate',
+    ], 'GetInstalled ManufacturerRootCertificate');
+    $manufacturerHashData = $manufacturerCertificates[2]['certificateHashData'][0] ?? [];
+    $send('delete-manufacturer', 'DeleteCertificate', [
+        'certificateHashData' => $manufacturerHashData,
+    ], 'Delete ManufacturerRootCertificate');
+    $send('get-after-manufacturer-delete', 'GetInstalledCertificateIds', [
+        'certificateType' => 'ManufacturerRootCertificate',
+    ], 'GetInstalled after Manufacturer Delete');
+    $send('install-central-system', 'InstallCertificate', [
+        'certificateType' => 'CentralSystemRootCertificate',
+        'certificate' => $rootCertificate,
+    ], 'Install CentralSystemRootCertificate');
+    $centralSystemCertificates = $send('get-central-system', 'GetInstalledCertificateIds', [
+        'certificateType' => 'CentralSystemRootCertificate',
+    ], 'GetInstalled CentralSystemRootCertificate');
+    $certificateHashData = $centralSystemCertificates[2]['certificateHashData'][0] ?? [];
+    $send('delete-central-system', 'DeleteCertificate', [
+        'certificateHashData' => $certificateHashData,
+    ], 'Delete CentralSystemRootCertificate');
+    $send('get-after-delete', 'GetInstalledCertificateIds', [
+        'certificateType' => 'CentralSystemRootCertificate',
+    ], 'GetInstalled after CentralSystem Delete');
+    $send('install-invalid-central-system', 'InstallCertificate', [
+        'certificateType' => 'CentralSystemRootCertificate',
+        'certificate' => $invalidCertificate,
+    ], 'Install invalid CentralSystemRootCertificate');
 }
 
 function nextBasicAuthConnectionNumber(): int
