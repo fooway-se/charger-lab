@@ -24,6 +24,7 @@ final class Ocpp16ConfigurationRequestHandler
         'MeterValuesSampledData' => ['setting' => 'TxUpdatedMeasurands', 'type' => 'measurands'],
         'MeterValueSampleInterval' => ['setting' => 'TxUpdatedInterval', 'minimum' => 0],
         'ResetRetries' => ['setting' => 'ResetRetries', 'minimum' => 0],
+        'SecurityProfile' => ['setting' => 'SecurityProfile', 'minimum' => 1, 'maximum' => 2],
         'StopTransactionOnEVSideDisconnect' => ['setting' => 'StopTxOnEVSideDisconnect', 'type' => 'boolean'],
         'StopTransactionOnInvalidId' => ['setting' => 'StopTxOnInvalidId', 'type' => 'boolean'],
         'StopTxnAlignedData' => ['setting' => 'AlignedTxEndedMeasurands', 'type' => 'measurands'],
@@ -97,7 +98,12 @@ final class Ocpp16ConfigurationRequestHandler
             $integer = preg_match('/^(0|[1-9][0-9]*)$/', $value) === 1
                 ? filter_var($value, FILTER_VALIDATE_INT)
                 : false;
-            if (!is_int($integer) || $integer < $definition['minimum']) {
+            if (!is_int($integer) || $integer < $definition['minimum']
+                || isset($definition['maximum']) && $integer > $definition['maximum']) {
+                return ['status' => 'Rejected'];
+            }
+            if ($key === 'SecurityProfile'
+                && $integer < $this->settings->getInteger($this->chargerId, 'SecurityProfile', 1, 1)) {
                 return ['status' => 'Rejected'];
             }
         } elseif (!$this->isValidValue($definition['type'] ?? '', $value)) {

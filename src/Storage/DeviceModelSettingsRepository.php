@@ -35,6 +35,7 @@ final class DeviceModelSettingsRepository
         'LocalPreAuthorize' => 'false',
         'OrganizationName' => 'ChargerEmulator',
         'ResetRetries' => '3',
+        'SecurityProfile' => '1',
         'RetryBackOffWaitMinimum' => '5',
         'RetryBackOffRandomRange' => '5',
         'RetryBackOffRepeatTimes' => '3',

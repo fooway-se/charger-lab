@@ -55,6 +55,7 @@ it('returns every required OCPP 1.6 Core configuration key', function (): void {
         'MeterValueSampleInterval',
         'NumberOfConnectors',
         'ResetRetries',
+        'SecurityProfile',
         'StopTransactionOnEVSideDisconnect',
         'StopTransactionOnInvalidId',
         'StopTxnAlignedData',
@@ -63,12 +64,13 @@ it('returns every required OCPP 1.6 Core configuration key', function (): void {
         'TransactionMessageAttempts',
         'TransactionMessageRetryInterval',
         'UnlockConnectorOnEVSideDisconnect',
-    )->and($keys)->toHaveCount(21)
-        ->and(count(array_unique($keys)))->toBe(21)
+    )->and($keys)->toHaveCount(22)
+        ->and(count(array_unique($keys)))->toBe(22)
         ->and(array_column($configuration, 'readonly', 'key'))->toMatchArray([
         'GetConfigurationMaxKeys' => true,
         'NumberOfConnectors' => true,
         'SupportedFeatureProfiles' => true,
+        'SecurityProfile' => false,
         'HeartbeatInterval' => false,
         'LocalAuthorizeOffline' => false,
         'UnlockConnectorOnEVSideDisconnect' => false,
@@ -112,6 +114,7 @@ it('maps every writable OCPP 1.6 Core key to a persisted station setting', funct
         'MeterValuesSampledData' => ['Energy.Active.Import.Register', 'TxUpdatedMeasurands'],
         'MeterValueSampleInterval' => ['10', 'TxUpdatedInterval'],
         'ResetRetries' => ['4', 'ResetRetries'],
+        'SecurityProfile' => ['2', 'SecurityProfile'],
         'StopTransactionOnEVSideDisconnect' => ['false', 'StopTxOnEVSideDisconnect'],
         'StopTransactionOnInvalidId' => ['true', 'StopTxOnInvalidId'],
         'StopTxnAlignedData' => ['', 'AlignedTxEndedMeasurands'],
@@ -161,4 +164,22 @@ it('accepts a hex encoded OCPP 1.6 AuthorizationKey only for 16 to 20 byte passw
         ->toBe(['status' => 'Rejected'])
         ->and($handler->changeConfiguration(['key' => 'AuthorizationKey', 'value' => str_repeat('zz', 16)]))
         ->toBe(['status' => 'Rejected']);
+});
+
+it('allows OCPP 1.6 SecurityProfile upgrades but rejects downgrades and unsupported levels', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $settings = new DeviceModelSettingsRepository($database);
+    $handler = new Ocpp16ConfigurationRequestHandler($settings, $chargerId, 1);
+
+    expect($handler->changeConfiguration(['key' => 'SecurityProfile', 'value' => '2']))
+        ->toBe(['status' => 'Accepted'])
+        ->and($settings->get($chargerId, 'SecurityProfile'))->toBe('2')
+        ->and($handler->changeConfiguration(['key' => 'SecurityProfile', 'value' => '1']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'SecurityProfile', 'value' => '3']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($handler->changeConfiguration(['key' => 'SecurityProfile', 'value' => '0']))
+        ->toBe(['status' => 'Rejected'])
+        ->and($settings->get($chargerId, 'SecurityProfile'))->toBe('2');
 });

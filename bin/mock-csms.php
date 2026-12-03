@@ -499,6 +499,21 @@ function sendOcpp16ConfigurationScenario($client, string $bootCallId): void
         ],
         [
             'ChangeConfiguration',
+            ['key' => 'SecurityProfile', 'value' => '2'],
+            'OCPP 1.6 ChangeConfiguration security profile upgrade response',
+        ],
+        [
+            'GetConfiguration',
+            ['key' => ['SecurityProfile']],
+            'OCPP 1.6 GetConfiguration security profile after upgrade response',
+        ],
+        [
+            'ChangeConfiguration',
+            ['key' => 'SecurityProfile', 'value' => '1'],
+            'OCPP 1.6 ChangeConfiguration security profile downgrade response',
+        ],
+        [
+            'ChangeConfiguration',
             ['key' => 'UnknownCoreKey', 'value' => '1'],
             'OCPP 1.6 ChangeConfiguration unsupported response',
         ],

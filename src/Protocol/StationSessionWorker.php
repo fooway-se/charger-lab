@@ -379,6 +379,14 @@ final class StationSessionWorker
         $activeProfile = $this->sessions[$chargerId]['network_profiles'][$this->sessions[$chargerId]['network_profile_index']];
         $this->networkProfiles->rememberSuccessful($chargerId, $profile, $username, $password);
         $this->deviceModelSettings->set($chargerId, 'ActiveNetworkProfile', (string) $this->activeNetworkProfileSlot($chargerId, $activeProfile));
+        if ($charger['protocol_version'] === 'ocpp1.6') {
+            $securityProfile = $profile['securityProfile'] ?? null;
+            $this->deviceModelSettings->set(
+                $chargerId,
+                'SecurityProfile',
+                (string) (is_int($securityProfile) ? $securityProfile : (str_starts_with($connectionUrl, 'wss://') ? 2 : 1)),
+            );
+        }
         $this->sendPendingTlsVersionSecurityEvent($chargerId);
     }
 
@@ -447,6 +455,14 @@ final class StationSessionWorker
                             $session['network_profiles'][$session['network_profile_index']],
                         ),
                     );
+                    if ($session['protocol_version'] === 'ocpp1.6') {
+                        $securityProfile = $profile['securityProfile'] ?? null;
+                        $this->deviceModelSettings->set(
+                            $chargerId,
+                            'SecurityProfile',
+                            (string) (is_int($securityProfile) ? $securityProfile : (str_starts_with($session['url'], 'wss://') ? 2 : 1)),
+                        );
+                    }
                     $this->sendPendingTlsVersionSecurityEvent($chargerId);
                     $this->sessions[$chargerId]['next_heartbeat_at'] = microtime(true) + $session['heartbeat_interval'];
                     $this->chargers->setConnectionStatus($chargerId, 'Connected');
@@ -685,6 +701,14 @@ final class StationSessionWorker
         $profiles = $profiles === [] ? $this->networkProfiles->prioritized($chargerId, $charger, '0') : $profiles;
         foreach ($profiles as &$profile) {
             $profile['password'] = $charger['csms_password'];
+            if (($charger['protocol_version'] ?? null) === 'ocpp1.6'
+                && $this->deviceModelSettings->get($chargerId, 'SecurityProfile') === '2') {
+                $url = $profile['connectionData']['ocppCsmsUrl'] ?? '';
+                if (is_string($url)) {
+                    $profile['connectionData']['ocppCsmsUrl'] = OcppConnectionUrl::forSecurityProfile($url, 2);
+                }
+                $profile['connectionData']['securityProfile'] = 2;
+            }
         }
         unset($profile);
 

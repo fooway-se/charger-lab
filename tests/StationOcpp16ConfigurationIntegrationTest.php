@@ -84,12 +84,16 @@ it('serves OCPP 1.6 GetConfiguration and ChangeConfiguration requests over the s
             ->and($allMockOutput)->toContain('OCPP 1.6 ChangeConfiguration station response: [3,')
             ->and($allMockOutput)->toContain('"status":"Accepted"')
             ->and($allMockOutput)->toContain('"value":"60"')
+            ->and($allMockOutput)->toContain('OCPP 1.6 ChangeConfiguration security profile upgrade response: [3,')
+            ->and($allMockOutput)->toContain('"key":"SecurityProfile","value":"2","readonly":false')
+            ->and($allMockOutput)->toContain('OCPP 1.6 ChangeConfiguration security profile downgrade response: [3,')
             ->and($allMockOutput)->toContain('"status":"Rejected"')
             ->and($allMockOutput)->toContain('"status":"NotSupported"');
 
         $settings = new DeviceModelSettingsRepository(Database::connect($databasePath));
         expect($settings->get($chargerId, 'HeartbeatInterval'))->toBe('60')
-            ->and($settings->get($chargerId, 'TxUpdatedInterval'))->toBe('60');
+            ->and($settings->get($chargerId, 'TxUpdatedInterval'))->toBe('60')
+            ->and($settings->get($chargerId, 'SecurityProfile'))->toBe('2');
     } finally {
         if ($app !== null) {
             stopProcess($app);

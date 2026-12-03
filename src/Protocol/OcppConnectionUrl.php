@@ -33,6 +33,18 @@ final class OcppConnectionUrl
         return self::build($parts, (string) $parts['path']);
     }
 
+    public static function forSecurityProfile(string $endpointUrl, int $securityProfile): string
+    {
+        if (!in_array($securityProfile, [1, 2], true)) {
+            throw new InvalidArgumentException('OCPP 1.6 security profile must be 1 or 2.');
+        }
+
+        $parts = self::parse($endpointUrl);
+        $parts['scheme'] = $securityProfile === 2 ? 'wss' : 'ws';
+
+        return self::build($parts, (string) ($parts['path'] ?? ''));
+    }
+
     private static function parse(string $url): array
     {
         $parts = parse_url($url);
