@@ -7,6 +7,9 @@ const csvChargerTemplate = document.querySelector('#csv-charger-template');
 const notice = document.querySelector('#notice');
 const screenNavigation = document.querySelector('#screen-navigation');
 const setupScreen = document.querySelector('#setup-screen');
+const setupNavigation = document.querySelector('#setup-navigation');
+const setupWorkspaceView = document.querySelector('#setup-workspace-view');
+const setupChargersView = document.querySelector('#setup-chargers-view');
 const testingScreen = document.querySelector('#testing-screen');
 const loadTestScreen = document.querySelector('#load-test-screen');
 const networkTestForm = document.querySelector('#network-test-form');
@@ -624,8 +627,21 @@ function updateChargerConfigForm(workspace, charger) {
     configForm.elements.namedItem('clear_csms_password').disabled = !charger.has_password;
 }
 
+function setChargerDetailsExpanded(workspace, expanded) {
+    workspace.classList.toggle('is-collapsed', !expanded);
+    for (const toggle of workspace.querySelectorAll('[data-action="toggle-details"]')) {
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', expanded ? 'Hide charger details' : 'Show charger details');
+        setTextContent(toggle, expanded ? 'Hide details' : 'Details');
+    }
+}
+
 function updateOutletAuthorizationSelect(workspace, outlets) {
     const outletSelect = workspace.querySelector('[data-action="authorize"] select[name="outlet_number"]');
+    if (document.activeElement === outletSelect) {
+        return;
+    }
+
     const selectableOutlets = outlets.filter((outlet) => outlet.connector_status === 'Occupied'
         || (outlet.connector_status === 'Available' && outlet.can_start_transaction === true));
     const currentValue = outletSelect.value;
@@ -665,6 +681,10 @@ function renderCharger(charger, workspace = null, preserveFormInput = false) {
     setTextContent(workspace.querySelector('[data-role="station-identity"]'), charger.station_identity);
     setTextContent(workspace.querySelector('[data-role="vendor-name"]'), charger.vendor_name);
     setTextContent(workspace.querySelector('[data-role="model-name"]'), charger.model);
+    setTextContent(
+        workspace.querySelector('[data-role="protocol-version"]'),
+        charger.protocol_version === 'ocpp1.6' ? 'OCPP 1.6J' : 'OCPP 2.0.1',
+    );
     const connectionStatus = charger.connection_status;
     setTextContent(
         workspace.querySelector('[data-role="boot-status-text"]'),
@@ -819,19 +839,21 @@ function renderState(state, preserveFormInput = false) {
     setTextContent(document.querySelector('#charger-count'), String(manualChargers.length).padStart(2, '0'));
     setTextContent(document.querySelector('#test-bench-count'), String(manualChargers.length).padStart(2, '0'));
     const chargerSelect = networkTestForm.elements.namedItem('network_test_charger_id');
-    const selectedChargerId = chargerSelect.value;
-    const existingOptions = new Map(Array.from(chargerSelect.options, (option) => [option.value, option]));
-    const chargerOptions = state.chargers.map((charger) => {
-        const value = String(charger.id);
-        const option = existingOptions.get(value) || document.createElement('option');
-        option.value = value;
-        setTextContent(option, charger.station_identity);
+    if (document.activeElement !== chargerSelect) {
+        const selectedChargerId = chargerSelect.value;
+        const existingOptions = new Map(Array.from(chargerSelect.options, (option) => [option.value, option]));
+        const chargerOptions = state.chargers.map((charger) => {
+            const value = String(charger.id);
+            const option = existingOptions.get(value) || document.createElement('option');
+            option.value = value;
+            setTextContent(option, charger.station_identity);
 
-        return option;
-    });
-    reconcileChildren(chargerSelect, chargerOptions);
-    if (state.chargers.some((charger) => String(charger.id) === selectedChargerId)) {
-        chargerSelect.value = selectedChargerId;
+            return option;
+        });
+        reconcileChildren(chargerSelect, chargerOptions);
+        if (state.chargers.some((charger) => String(charger.id) === selectedChargerId)) {
+            chargerSelect.value = selectedChargerId;
+        }
     }
 }
 
@@ -908,6 +930,17 @@ function restoreFormState(formState) {
     }
 }
 
+function showSetupView(viewId) {
+    const views = [setupWorkspaceView, setupChargersView];
+    const selectedView = views.find((view) => view.id === viewId) || setupWorkspaceView;
+    for (const view of views) {
+        view.hidden = view !== selectedView;
+    }
+    for (const button of setupNavigation.querySelectorAll('[data-setup-view-target]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.setupViewTarget === selectedView.id));
+    }
+}
+
 function showScreen(screenId) {
     const screens = {
         'setup-screen': setupScreen,
@@ -931,12 +964,15 @@ function showScreen(screenId) {
 }
 
 function revealNewCharger(chargerId) {
+    showScreen('setup-screen');
+    showSetupView('setup-chargers-view');
     const workspace = Array.from(chargerList.children)
         .find((charger) => charger.dataset.chargerId === String(chargerId));
     if (workspace === undefined) {
         return;
     }
 
+    setChargerDetailsExpanded(workspace, true);
     workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const stationIdentity = workspace.querySelector('[data-action="save"] [name="station_identity"]');
     if (stationIdentity !== null) {
@@ -954,9 +990,9 @@ async function refreshState(preserveFormInput = false) {
         }
     }
 
-    const formState = preserveFormInput ? captureFormState() : null;
     const refreshTask = (async () => {
         const state = await api('/api/state');
+        const formState = preserveFormInput ? captureFormState() : null;
         renderState(state, preserveFormInput);
         if (formState !== null) {
             restoreFormState(formState);
@@ -1008,6 +1044,13 @@ screenNavigation.addEventListener('click', (event) => {
     const button = event.target.closest('[data-screen-target]');
     if (button) {
         showScreen(button.dataset.screenTarget);
+    }
+});
+
+setupNavigation.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-setup-view-target]');
+    if (button) {
+        showSetupView(button.dataset.setupViewTarget);
     }
 });
 
@@ -1073,6 +1116,11 @@ chargerList.addEventListener('click', async (event) => {
     }
 
     const workspace = button.closest('.charger-workspace');
+    if (button.dataset.action === 'toggle-details') {
+        setChargerDetailsExpanded(workspace, button.getAttribute('aria-expanded') !== 'true');
+        return;
+    }
+
     const chargerId = Number(workspace.dataset.chargerId);
     try {
         if (button.dataset.action === 'boot') {

@@ -11,7 +11,7 @@ it('serves a standalone frontend with strict JavaScript', function (): void {
 
     $scriptPath = __DIR__ . '/../public/app.js';
 
-    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=10" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
+    expect(!is_string($html) || str_contains($html, '<?php') || !str_contains($html, '<script src="/app.js?v=15" defer></script>'))->toBeFalse('The GUI should be static HTML with a separate browser script.');
 
     foreach (['name="csms_password"', 'name="clear_csms_password"', 'name="outlet_count"', 'name="outlet_topology"', 'name="uses_default_csms"', 'name="outlet_number"', 'id="workspace-csms-form"', 'id="workspace-tls-form"', 'name="tls_server_name"', 'name="tls_ca_certificate"', 'id="network-test-form"', 'data-role="outlet-list"', 'id="charger-template"', 'id="add-charger"'] as $requiredElement) {
         expect(!str_contains($html, $requiredElement))->toBeFalse("The GUI should expose setup and charger controls: {$requiredElement}");
@@ -53,6 +53,32 @@ it('separates network setup and connection testing from the OCPP test bench', fu
         ->and($script)->toContain('/api/connection/test')
         ->and($script)->toContain('/api/settings/tls')
         ->and($script)->toContain('data-screen-target');
+});
+
+it('splits Setup into workspace settings and individual charger views', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+
+    expect(!is_string($html) || !is_string($script))->toBeFalse()
+        ->and($html)->toContain('id="setup-navigation"')
+        ->toContain('data-setup-view-target="setup-workspace-view"')
+        ->toContain('data-setup-view-target="setup-chargers-view"')
+        ->toContain('id="setup-workspace-view"')
+        ->toContain('id="setup-chargers-view"')
+        ->toContain('id="workspace-csms-form"')
+        ->toContain('id="network-test-form"')
+        ->toContain('id="charger-import-form"')
+        ->toContain('id="setup-charger-list"')
+        ->and($script)->toContain('function showSetupView(viewId)')
+        ->toContain("showSetupView('setup-chargers-view')")
+        ->toContain("setupNavigation.addEventListener('click'");
+});
+
+it('omits the USER ADDED label from charger section headings', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+
+    expect(!is_string($html))->toBeFalse()
+        ->and($html)->not->toContain('USER ADDED');
 });
 
 it('provides a CSV fleet import preview that never exposes imported passwords', function (): void {
@@ -131,6 +157,19 @@ it('refreshes CSMS initiated state without losing in-progress form input', funct
         ->and($script)->toContain('captureFormState');
 });
 
+it('preserves active dropdown choices while polling', function (): void {
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+    $fetchPosition = is_string($script) ? strpos($script, "const state = await api('/api/state');") : false;
+    $capturePosition = is_string($script) && is_int($fetchPosition)
+        ? strpos($script, 'captureFormState()', $fetchPosition)
+        : false;
+
+    expect(!is_string($script))->toBeFalse()
+        ->and(!is_int($fetchPosition) || !is_int($capturePosition) || $capturePosition < $fetchPosition)->toBeFalse()
+        ->and($script)->toContain('if (document.activeElement === outletSelect) {')
+        ->toContain('if (document.activeElement !== chargerSelect) {');
+});
+
 it('keeps charger connection status text on one line', function (): void {
     $styles = file_get_contents(__DIR__ . '/../public/style.css');
 
@@ -157,7 +196,7 @@ it('groups each charger and communication log in one aligned panel with a single
         ? strpos($html, 'class="log-toolbar"', $logCardPosition)
         : false;
 
-    expect(!is_string($html) || !str_contains($html, 'class="charger-workspace"'))->toBeFalse()
+    expect(!is_string($html) || !str_contains($html, 'class="charger-workspace is-collapsed"'))->toBeFalse()
         ->and(!str_contains($html, 'class="charger-card"') || !str_contains($html, 'class="log-card"'))->toBeFalse()
         ->and(!is_int($logCardPosition) || !is_int($logToolbarPosition) || $logToolbarPosition < $logCardPosition)->toBeFalse('The log toolbar should sit inside the same panel as its messages.')
         ->and(!is_string($styles))->toBeFalse()
@@ -203,12 +242,41 @@ it('loads versioned frontend assets and gives active charging a visible badge', 
         : '';
 
     expect(!is_string($html))->toBeFalse()
-        ->and($html)->toContain('<script src="/app.js?v=10" defer></script>')
-        ->toContain('<link rel="stylesheet" href="/style.css?v=10">')
+        ->and($html)->toContain('<script src="/app.js?v=15" defer></script>')
+        ->toContain('<link rel="stylesheet" href="/style.css?v=15">')
         ->and($chargingIndicatorStyles)->toContain('min-height: 18px')
         ->toContain('padding: 3px 7px')
         ->toContain('background: #e5f5eb')
-        ->toContain('border-radius: 999px');
+        ->toContain('border-radius: 0');
+});
+
+it('reserves rounded corners for buttons', function (): void {
+    $styles = file_get_contents(__DIR__ . '/../public/style.css');
+
+    expect(!is_string($styles))->toBeFalse();
+
+    preg_match_all('/([^{}]+)\{([^{}]*)\}/', $styles, $rules, PREG_SET_ORDER);
+    $nonButtonRadii = [];
+
+    foreach ($rules as $rule) {
+        if (preg_match_all('/border-radius:\s*([^;]+);/', $rule[2], $radii) === 0) {
+            continue;
+        }
+
+        foreach ($radii[1] as $radius) {
+            if (trim($radius) === '0') {
+                continue;
+            }
+
+            foreach (explode(',', trim($rule[1])) as $selector) {
+                if (!str_contains($selector, 'button') && !str_contains($selector, '.button')) {
+                    $nonButtonRadii[] = trim($selector) . ' { border-radius: ' . trim($radius) . ' }';
+                }
+            }
+        }
+    }
+
+    expect($nonButtonRadii)->toBe([]);
 });
 
 it('requires an outlet choice before linking an RFID token to a transaction', function (): void {
@@ -249,6 +317,55 @@ it('updates charger panels in place during polling instead of rebuilding their c
         ->toContain('function reconcileChildren(')
         ->toContain('function updateOutletTile(')
         ->toContain('function updateLogEntry(');
+});
+
+it('starts charger cards collapsed with a details toggle in both screens', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+    $styles = file_get_contents(__DIR__ . '/../public/style.css');
+
+    expect(!is_string($html) || !is_string($script) || !is_string($styles))->toBeFalse()
+        ->and($html)->toContain('class="charger-workspace is-collapsed"')
+        ->toContain('data-action="toggle-details"')
+        ->toContain('aria-expanded="false"')
+        ->and($script)->toContain('function setChargerDetailsExpanded(workspace, expanded)')
+        ->toContain("button.dataset.action === 'toggle-details'")
+        ->toContain('setChargerDetailsExpanded(workspace, true)')
+        ->and($styles)->toContain('.charger-workspace.is-collapsed .outlet-map')
+        ->toContain('.charger-workspace.is-collapsed .config-form')
+        ->toContain('.charger-workspace.is-collapsed .log-column');
+});
+
+it('places the expanded Test bench details toggle before Clear in the log toolbar', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+    $styles = file_get_contents(__DIR__ . '/../public/style.css');
+    $toolbarPosition = is_string($html) ? strpos($html, 'class="log-toolbar-actions"') : false;
+    $hideDetailsPosition = is_string($html) && is_int($toolbarPosition)
+        ? strpos($html, 'data-action="toggle-details"', $toolbarPosition)
+        : false;
+    $clearPosition = is_string($html) && is_int($toolbarPosition)
+        ? strpos($html, 'data-action="clear-log"', $toolbarPosition)
+        : false;
+
+    expect(!is_string($html) || !is_string($script) || !is_string($styles))->toBeFalse()
+        ->and(!is_int($hideDetailsPosition) || !is_int($clearPosition) || $hideDetailsPosition >= $clearPosition)->toBeFalse()
+        ->and($script)->toContain("workspace.querySelectorAll('[data-action=\"toggle-details\"]')")
+        ->and($styles)->toContain('body[data-active-screen="testing-screen"] .charger-workspace:not(.is-collapsed) .log-details-toggle')
+        ->toContain('body[data-active-screen="testing-screen"] .charger-workspace:not(.is-collapsed) .header-details-toggle');
+});
+
+it('shows the configured OCPP version in the charger summary', function (): void {
+    $html = file_get_contents(__DIR__ . '/../public/index.html');
+    $script = file_get_contents(__DIR__ . '/../public/app.js');
+    $styles = file_get_contents(__DIR__ . '/../public/style.css');
+
+    expect(!is_string($html) || !is_string($script) || !is_string($styles))->toBeFalse()
+        ->and($html)->toContain('data-role="protocol-version"')
+        ->and($script)->toContain("charger.protocol_version === 'ocpp1.6'")
+        ->toContain('OCPP 1.6J')
+        ->toContain('OCPP 2.0.1')
+        ->and($styles)->toContain('.charger-summary-meta');
 });
 
 it('scrolls a newly added charger into view and focuses its setup field', function (): void {
