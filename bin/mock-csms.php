@@ -337,6 +337,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendOcpp16ConfigurationScenario($client, $call[1]);
     }
 
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_SECURITY_PROFILE_UPGRADE') === '1') {
+        sendOcpp16SecurityProfileUpgradeScenario($client, $call[1]);
+    }
+
     if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_DIAGNOSTICS') === '1') {
         sendOcpp16DiagnosticsScenario($client, $call[1]);
     }
@@ -525,6 +529,19 @@ function sendOcpp16ConfigurationScenario($client, string $bootCallId): void
         writeFrame($client, 0x1, $call);
         waitForStationResponse($client, $messageId, $label);
     }
+}
+
+function sendOcpp16SecurityProfileUpgradeScenario($client, string $bootCallId): void
+{
+    $messageId = 'mock-csms-ocpp16-security-profile-upgrade-' . $bootCallId;
+    $call = json_encode([2, $messageId, 'ChangeConfiguration', [
+        'key' => 'SecurityProfile',
+        'value' => '2',
+    ]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    writeFrame($client, 0x1, $call);
+    waitForStationResponse($client, $messageId, 'OCPP 1.6 SecurityProfile upgrade response');
+
+    sendResetCall($client, 'mock-csms-ocpp16-security-profile-reset-' . $bootCallId, 'Hard');
 }
 
 function sendOcpp16DiagnosticsScenario($client, string $bootCallId): void
