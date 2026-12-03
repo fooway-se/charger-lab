@@ -2,7 +2,7 @@
 
 Charger Lab is a local OCPP Charging Station emulator for developing and testing Charging Station Management Systems (CSMSs). Each charger can use OCPP 2.0.1 or OCPP 1.6J. It includes a browser test bench and a mock CSMS for trying common flows. It is not a physical charger, production service, or OCA-certified implementation.
 
-![Station simulator with connected charger, outlet controls, RFID panel, and OCPP message log](docs/images/charger-lab-test-bench.webp)
+![Test bench with four chargers, showing the connected station expanded with its OCPP message log and the other stations collapsed](docs/images/charger-lab-test-bench.webp)
 
 ## Install and run
 
@@ -34,7 +34,7 @@ The outlet layout supports 1–16 outlets:
 - **Independent EVSEs** assigns one EVSE ID to each outlet, with connector ID 1.
 - **Shared EVSE** assigns all outlets to EVSE 1, with a distinct connector ID for each outlet.
 
-![Charger Lab setup screen showing station identity, CSMS endpoint, password, and outlet configuration](docs/images/charger-lab-setup.png)
+![Charger setup view with four collapsed charger rows and their OCPP versions](docs/images/charger-lab-setup.png)
 
 ## Import a fleet and run a load test
 
@@ -67,7 +67,7 @@ Set the CSMS URL in **Setup** to its Docker service name and container port, for
 
 For a CSMS running on the host, use `host.docker.internal` and a port reachable from the station-worker container. The Compose file adds this hostname for the worker on Linux. Keep TLS verification enabled: the URL hostname must match the CSMS certificate, and its issuing CA must be trusted. Add a private CA certificate in the workspace TLS settings if needed.
 
-![Workspace settings showing the default CSMS URL, TLS trust options, and connection test](docs/images/charger-lab-workspace-settings.png)
+![Workspace setup view for CSMS connection, certificate settings, connection testing, and charger import from CSV](docs/images/charger-lab-workspace-settings.png)
 
 ## Data and local access
 
