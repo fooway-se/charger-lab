@@ -249,7 +249,7 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         : null;
     $result = [];
     $supportedActions = $ocpp16
-        ? ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'StartTransaction', 'StopTransaction', 'DiagnosticsStatusNotification', 'LogStatusNotification']
+        ? ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'StartTransaction', 'StopTransaction', 'DiagnosticsStatusNotification', 'LogStatusNotification', 'SecurityEventNotification', 'SignedFirmwareStatusNotification']
         : ['BootNotification', 'Authorize', 'Heartbeat', 'MeterValues', 'StatusNotification', 'TransactionEvent', 'SecurityEventNotification', 'FirmwareStatusNotification'];
     if (!in_array($action, $supportedActions, true)) {
         $replyFrame = [4, $call[1], 'NotImplemented', 'Unsupported action: ' . (string) $action, new stdClass()];
@@ -275,6 +275,7 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
             'StopTransaction' => new stdClass(),
             'DiagnosticsStatusNotification' => new stdClass(),
             'LogStatusNotification' => new stdClass(),
+            'SignedFirmwareStatusNotification' => new stdClass(),
             'TransactionEvent' => stationCallResult('TransactionEvent', $call[3] ?? []),
             'SecurityEventNotification' => new stdClass(),
             'FirmwareStatusNotification' => new stdClass(),
@@ -303,6 +304,9 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
     }
     if ($ocpp16 && $action === 'LogStatusNotification') {
         fwrite(STDOUT, 'LogStatusNotification CALL: ' . $payload . "\n");
+    }
+    if ($ocpp16 && $action === 'SignedFirmwareStatusNotification') {
+        fwrite(STDOUT, 'SignedFirmwareStatusNotification CALL: ' . $payload . "\n");
     }
     if (getenv('MOCK_CSMS_FRAGMENT_RESPONSE') === '1') {
         $splitAt = max(1, intdiv(strlen($reply), 2));
@@ -343,6 +347,10 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
 
     if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_AUTHORIZATION_KEY_UPDATE') === '1') {
         sendOcpp16AuthorizationKeyUpdateScenario($client, $call[1]);
+    }
+
+    if ($action === 'BootNotification' && $ocpp16 && getenv('MOCK_CSMS_SEND_OCPP16_SIGNED_FIRMWARE_UPDATE') === '1') {
+        sendOcpp16SignedFirmwareUpdateScenario($client, $call[1]);
     }
 
     if ($ocpp16 && $action === 'StartTransaction'
@@ -548,6 +556,43 @@ function sendOcpp16AuthorizationKeyUpdateScenario($client, string $bootCallId): 
         throw new RuntimeException('OCPP 1.6 AuthorizationKey update was not accepted.');
     }
     if ($sentPath !== '') {
+        file_put_contents($sentPath, 'sent', LOCK_EX);
+    }
+}
+
+function sendOcpp16SignedFirmwareUpdateScenario($client, string $bootCallId): void
+{
+    $sentPath = getenv('MOCK_CSMS_OCPP16_SIGNED_FIRMWARE_SENT_PATH') ?: '';
+    if ($sentPath !== '' && is_file($sentPath)) {
+        return;
+    }
+
+    $firmwareJson = getenv('MOCK_CSMS_OCPP16_SIGNED_FIRMWARE_JSON') ?: '';
+    $request = json_decode($firmwareJson, true);
+    if (!is_array($request) || !is_int($request['requestId'] ?? null) || !is_array($request['firmware'] ?? null)) {
+        throw new RuntimeException('OCPP 1.6 signed firmware request configuration is invalid.');
+    }
+
+    $messageId = 'mock-csms-ocpp16-signed-firmware-' . $bootCallId;
+    $payload = [
+        'requestId' => $request['requestId'],
+        'firmware' => $request['firmware'],
+        'retries' => $request['retries'] ?? 0,
+        'retryInterval' => $request['retryInterval'] ?? 0,
+    ];
+    $call = json_encode([2, $messageId, 'SignedUpdateFirmware', $payload], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    fwrite(STDOUT, 'SignedUpdateFirmware CSMS call: ' . $call . "\n");
+    writeFrame($client, 0x1, $call);
+    $response = waitForStationResponse($client, $messageId, 'SignedUpdateFirmware station response');
+    if (($response[2]['status'] ?? null) !== 'Accepted') {
+        return;
+    }
+
+    if ($sentPath !== '') {
+        $sentDirectory = dirname($sentPath);
+        if (!is_dir($sentDirectory)) {
+            mkdir($sentDirectory, 0700, true);
+        }
         file_put_contents($sentPath, 'sent', LOCK_EX);
     }
 }

@@ -86,7 +86,13 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             array_values(array_filter($charger['entries'] ?? [], static fn (array $entry): bool => $entry['direction'] === 'outgoing')),
         );
         $bootCall = array_values(array_filter($messages, static fn (array $message): bool => ($message[2] ?? null) === 'BootNotification'))[0] ?? [];
-        $statusCall = array_values(array_filter($messages, static fn (array $message): bool => ($message[2] ?? null) === 'StatusNotification'))[0] ?? [];
+        $statusCalls = array_values(array_filter($messages, static fn (array $message): bool => ($message[2] ?? null) === 'StatusNotification'));
+        $stationStatusCall = array_values(array_filter($statusCalls, static fn (array $message): bool =>
+            ($message[3]['connectorId'] ?? null) === 0 && ($message[3]['status'] ?? null) === 'Available'
+        ))[0] ?? [];
+        $statusCall = array_values(array_filter($statusCalls, static fn (array $message): bool =>
+            ($message[3]['connectorId'] ?? null) === 1 && ($message[3]['status'] ?? null) === 'Available'
+        ))[0] ?? [];
 
         expect($bootResponse['result']['status'] ?? null)->toBe('Accepted')
             ->and($charger['protocol_version'] ?? null)->toBe('ocpp1.6')
@@ -95,6 +101,7 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             ->and($bootCall[3]['chargePointVendor'] ?? null)->toBe('Test Vendor')
             ->and($bootCall[3]['chargePointModel'] ?? null)->toBe('OCPP 1.6 Test Model')
             ->and(array_key_exists('chargingStation', $bootCall[3] ?? []))->toBeFalse()
+            ->and($stationStatusCall[3]['status'] ?? null)->toBe('Available')
             ->and($statusCall[3]['connectorId'] ?? null)->toBe(1)
             ->and($statusCall[3]['errorCode'] ?? null)->toBe('NoError')
             ->and($statusCall[3]['status'] ?? null)->toBe('Available');

@@ -842,7 +842,15 @@ final class StationSessionWorker
             $this->chargers->setBootStatus($chargerId, $bootStatus);
             $this->chargers->setConnectionStatus($chargerId, 'Connected');
             if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+                $firmwareUpdate = $this->firmwareUpdates?->current($chargerId);
+                if (($firmwareUpdate['state'] ?? null) === 'InstallRebooting') {
+                    $this->firmwareUpdates?->complete($chargerId);
+                }
                 $this->reportAvailableOutlets($chargerId, $charger);
+                if (($firmwareUpdate['state'] ?? null) === 'InstallRebooting') {
+                    $this->sendFirmwareStatusNotification($chargerId, (int) $firmwareUpdate['request_id'], 'Installed');
+                    $this->sendSecurityEventNotification($chargerId, 'FirmwareUpdated');
+                }
                 unset($this->firmwareUnavailableReported[$chargerId]);
                 $this->offlineStatuses->clear($chargerId);
 
@@ -1136,7 +1144,7 @@ final class StationSessionWorker
                     return $reset->requestReset($payload);
                 }
 
-                if ($action === 'UpdateFirmware') {
+                if ($action === 'UpdateFirmware' || ($isOcpp16 && $action === 'SignedUpdateFirmware')) {
                     return $this->firmwareUpdates?->requestUpdate($chargerId, $payload);
                 }
 
@@ -1193,7 +1201,7 @@ final class StationSessionWorker
                     return;
                 }
 
-                if ($action === 'UpdateFirmware') {
+                if ($action === 'UpdateFirmware' || $action === 'SignedUpdateFirmware') {
                     $securityEvent = $this->firmwareUpdates?->takePendingSecurityEvent();
                     if (is_string($securityEvent)) {
                         $this->sendSecurityEventNotification($chargerId, $securityEvent);
@@ -1434,6 +1442,9 @@ final class StationSessionWorker
         $outlets = (new OutletMap((int) $charger['outlet_count'], $charger['outlet_topology']))->outlets();
         $this->outletSessions->initialize($chargerId, $outlets);
         $this->availability->applyPendingChanges($chargerId);
+        if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+            $this->sendStatusNotification($chargerId, 0, 0, 'Available');
+        }
         foreach ($outlets as $outlet) {
             $session = $this->outletSessions->find($chargerId, $outlet['evse_id'], $outlet['connector_id']);
             $this->sendStatusNotification(
@@ -1856,6 +1867,11 @@ final class StationSessionWorker
             return;
         }
 
+        $charger = $this->chargers->get($chargerId);
+        if (($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6') {
+            $this->sendStatusNotification($chargerId, 0, 0, 'Unavailable');
+        }
+
         foreach ($this->outletSessions->allForCharger($chargerId) as $session) {
             if ($session['transaction_id'] !== null || $session['connector_status'] !== 'Available') {
                 continue;
@@ -1899,7 +1915,11 @@ final class StationSessionWorker
         if ($requestId !== null) {
             $payload['requestId'] = $requestId;
         }
-        $this->createOcppClient($chargerId)->request('FirmwareStatusNotification', $payload);
+        $charger = $this->chargers->get($chargerId);
+        $action = ($charger['protocol_version'] ?? 'ocpp2.0.1') === 'ocpp1.6'
+            ? 'SignedFirmwareStatusNotification'
+            : 'FirmwareStatusNotification';
+        $this->createOcppClient($chargerId)->request($action, $payload);
     }
 
     private function firmwareVersion(int $chargerId): string
