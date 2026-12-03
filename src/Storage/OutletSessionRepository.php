@@ -157,7 +157,8 @@ final class OutletSessionRepository
             UPDATE outlet_session
             SET transaction_id = :transaction_id, id_token = :id_tag, meter_updated_at = :meter_updated_at
             WHERE charger_id = :charger_id AND evse_id = :evse_id AND connector_id = :connector_id
-                AND connector_status = 'Occupied' AND transaction_id = :pending_transaction_id AND id_token IS NULL
+                AND connector_status = 'Occupied' AND transaction_id = :pending_transaction_id
+                AND (id_token IS NULL OR id_token = :id_tag)
             SQL);
         $statement->execute([
             'transaction_id' => (string) $transactionId,

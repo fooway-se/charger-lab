@@ -21,6 +21,23 @@ it('replaces a pending OCPP 1.6 transaction ID with the CSMS assigned ID', funct
         ->and($session['id_token'])->toBe('TAG-42');
 });
 
+it('replaces an authorization-first OCPP 1.6 transaction ID after the vehicle plugs in', function (): void {
+    $database = Database::connect(':memory:');
+    $chargerId = (new ChargerRepository($database))->createDefault();
+    $sessions = new OutletSessionRepository($database);
+    $sessions->initialize($chargerId, [['number' => 1, 'evse_id' => 1, 'connector_id' => 1]]);
+    $sessions->beginAuthorizationFirst($chargerId, 1, 1, 'pending-transaction', 'TAG-42', gmdate(DATE_ATOM, time() + 30));
+    $sessions->markAuthorizationFirstConnected($chargerId, 1, 1, 'pending-transaction', 1);
+
+    $sessions->replacePendingTransactionId($chargerId, 1, 1, 'pending-transaction', 42, 'TAG-42');
+    $session = $sessions->find($chargerId, 1, 1);
+
+    expect($session['connector_status'])->toBe('Occupied')
+        ->and($session['transaction_id'])->toBe('42')
+        ->and($session['id_token'])->toBe('TAG-42')
+        ->and($session['authorization_pending'])->toBeFalse();
+});
+
 it('keeps a remote start pending until a vehicle plugs in and exposes expired starts', function (): void {
     $database = Database::connect(':memory:');
     $chargerId = (new ChargerRepository($database))->createDefault();
