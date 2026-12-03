@@ -284,6 +284,10 @@ final class StationSessionWorker
     private function ensureOcppConnection(int $chargerId, array $charger, string $action): void
     {
         $session = $this->sessions[$chargerId] ?? null;
+        if ($session !== null && $session['connection'] === null) {
+            $this->refreshSessionNetworkProfiles($chargerId, $charger);
+            $session = $this->sessions[$chargerId];
+        }
         if ($session === null) {
             $profiles = $this->prioritizedNetworkProfiles($chargerId, $charger);
             $this->sessions[$chargerId] = [
@@ -402,6 +406,8 @@ final class StationSessionWorker
 
                         return true;
                     }
+                    $this->refreshSessionNetworkProfiles($chargerId, $charger);
+                    $session = $this->sessions[$chargerId];
                     $tlsSettings = $this->workspaceSettings->getTlsSettings();
                     $tlsCaCertificate = $this->tlsTrustBundle($chargerId, $tlsSettings['tls_ca_certificate']);
                     $this->sessions[$chargerId]['tls_server_name'] = $tlsSettings['tls_server_name'];
@@ -662,6 +668,27 @@ final class StationSessionWorker
         unset($profile);
 
         return $profiles;
+    }
+
+    private function refreshSessionNetworkProfiles(int $chargerId, array $charger): void
+    {
+        $session = $this->sessions[$chargerId] ?? null;
+        if ($session === null) {
+            return;
+        }
+
+        $selectedSlot = $session['network_profiles'][$session['network_profile_index']]['slot'] ?? null;
+        $profiles = $this->prioritizedNetworkProfiles($chargerId, $charger);
+        $selectedIndex = 0;
+        foreach ($profiles as $index => $profile) {
+            if ($profile['slot'] === $selectedSlot) {
+                $selectedIndex = $index;
+                break;
+            }
+        }
+
+        $this->sessions[$chargerId]['network_profiles'] = $profiles;
+        $this->selectNetworkProfile($chargerId, $selectedIndex, $charger);
     }
 
     private function basicAuthPasswordUpdateAccepted(array $payload, array $response): bool

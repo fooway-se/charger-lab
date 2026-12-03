@@ -91,6 +91,119 @@ it('reconnects with a RemoteReset BootNotification after an idle Immediate reset
     }
 })->group('integration');
 
+it('retries an OCPP 1.6J boot using newly saved CSMS credentials after a failed handshake', function (): void {
+    $GLOBALS['capturedMockCsmsOutput'] = '';
+    $GLOBALS['testProcesses'] = [];
+    $directory = sys_get_temp_dir() . '/charger-updated-csms-credentials-' . bin2hex(random_bytes(6));
+    mkdir($directory, 0775, true);
+    $databasePath = $directory . '/emulator.sqlite';
+    $mockCsmsPort = findOpenPort();
+    $appPort = findOpenPort();
+    $stationIdentity = 'UpdatedCredentialsOcpp16Station';
+    $oldPassword = 'stale-basic-auth-password-123';
+    $newPassword = 'refreshed-basic-auth-password-456';
+    $mockCsms = null;
+    $worker = null;
+    $app = null;
+
+    try {
+        $mockCsms = startProcess([PHP_BINARY, __DIR__ . '/../bin/mock-csms.php'], [
+            'PATH' => (string) getenv('PATH'),
+            'MOCK_CSMS_PORT' => (string) $mockCsmsPort,
+            'MOCK_CSMS_BASIC_AUTH_STATION' => $stationIdentity,
+            'MOCK_CSMS_BASIC_AUTH_PASSWORD' => $newPassword,
+        ]);
+        waitUntilAvailable($mockCsmsPort);
+
+        $worker = startProcess([PHP_BINARY, __DIR__ . '/../bin/station-worker.php'], [
+            'PATH' => (string) getenv('PATH'),
+            'DATA_PATH' => $databasePath,
+        ]);
+        waitUntilDatabaseReady($databasePath);
+        $app = startProcess([PHP_BINARY, '-S', "127.0.0.1:{$appPort}", '-t', __DIR__ . '/../public', __DIR__ . '/../public/router.php'], [
+            'PATH' => (string) getenv('PATH'),
+            'DATA_PATH' => $databasePath,
+        ]);
+        waitUntilAvailable($appPort);
+
+        [$stateBody] = request("http://127.0.0.1:{$appPort}/api/state", 'GET', '', 'application/json');
+        $state = is_string($stateBody) ? json_decode($stateBody, true, flags: JSON_THROW_ON_ERROR) : [];
+        $charger = $state['chargers'][0] ?? [];
+        $chargerId = (int) ($charger['id'] ?? 0);
+        $configuration = [
+            'charger_id' => $chargerId,
+            'uses_default_csms' => false,
+            'station_identity' => $stationIdentity,
+            'csms_password' => $oldPassword,
+            'csms_url' => "ws://127.0.0.1:{$mockCsmsPort}/ocpp",
+            'protocol_version' => 'ocpp1.6',
+            'vendor_name' => 'Test Vendor',
+            'model' => 'Updated Credentials OCPP 1.6 Model',
+            'serial_number' => 'UPDATED-CREDENTIALS-001',
+            'outlet_count' => 1,
+            'outlet_topology' => 'independent',
+        ];
+        [, $saveHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/charger",
+            'POST',
+            json_encode($configuration, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'application/json',
+        );
+        expect($chargerId)->toBeGreaterThan(0)
+            ->and($saveHeaders[0] ?? '')->toContain('200');
+
+        [, $bootHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/boot",
+            'POST',
+            json_encode($configuration, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'application/json',
+        );
+        expect($bootHeaders[0] ?? '')->toContain('502');
+        waitForBootStatus($appPort, $chargerId, 'Connection failed', 3_000);
+
+        $configuration['csms_password'] = $newPassword;
+        [, $updatedSaveHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/charger",
+            'POST',
+            json_encode($configuration, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'application/json',
+        );
+        expect($updatedSaveHeaders[0] ?? '')->toContain('200');
+        [, $connectionTestHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/connection/test",
+            'POST',
+            json_encode(['charger_id' => $chargerId], JSON_THROW_ON_ERROR),
+            'application/json',
+        );
+        expect($connectionTestHeaders[0] ?? '')->toContain('200');
+
+        [$retryBootBody, $retryBootHeaders] = request(
+            "http://127.0.0.1:{$appPort}/api/boot",
+            'POST',
+            json_encode($configuration, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            'application/json',
+        );
+        expect($retryBootHeaders[0] ?? '')->toContain('200')
+            ->and($retryBootBody)->not->toContain('HTTP 401');
+        waitForBootStatus($appPort, $chargerId, 'Accepted', 5_000);
+    } finally {
+        if (is_resource($app)) {
+            stopProcess($app);
+        }
+        if (is_resource($worker)) {
+            stopProcess($worker);
+        }
+        if (is_resource($mockCsms)) {
+            stopProcess($mockCsms);
+        }
+        foreach (glob($directory . '/*') ?: [] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+})->group('integration');
+
 it('reports a rejected TLS version after reconnecting to a secure fallback profile', function (): void {
     $GLOBALS['capturedMockCsmsOutput'] = '';
     $GLOBALS['testProcesses'] = [];
