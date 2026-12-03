@@ -1066,7 +1066,12 @@ final class StationSessionWorker
                 }
 
                 if ($action === 'ClearCache') {
-                    return $clearCache->clear($payload);
+                    $response = $clearCache->clear($payload);
+                    if ($isOcpp16) {
+                        $this->authorizationCache->clearForCharger($chargerId);
+                    }
+
+                    return $response;
                 }
 
                 if ($action === 'GetLocalListVersion') {

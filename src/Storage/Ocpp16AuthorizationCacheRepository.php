@@ -36,6 +36,12 @@ final class Ocpp16AuthorizationCacheRepository
         ]);
     }
 
+    public function clearForCharger(int $chargerId): void
+    {
+        $statement = $this->database->prepare('DELETE FROM ocpp16_authorization_cache WHERE charger_id = :charger_id');
+        $statement->execute(['charger_id' => $chargerId]);
+    }
+
     public function find(int $chargerId, string $idTag): ?array
     {
         $statement = $this->database->prepare(<<<'SQL'

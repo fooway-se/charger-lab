@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use ChargerEmulator\Storage\Database;
 use ChargerEmulator\Storage\DeviceModelSettingsRepository;
+use ChargerEmulator\Storage\Ocpp16AuthorizationCacheRepository;
 
 it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', function (): void {
     $GLOBALS['testProcesses'] = [];
@@ -26,6 +27,7 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
             'MOCK_CSMS_SEND_OCPP16_UNLOCK_CONNECTOR' => '1',
             'MOCK_CSMS_SEND_OCPP16_TRIGGER_STATUS' => '1',
             'MOCK_CSMS_SEND_OCPP16_TRIGGER_METER_VALUES' => '1',
+            'MOCK_CSMS_SEND_OCPP16_CLEAR_CACHE_AFTER_START' => '1',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_START_AFTER_LOCAL_STOP' => '1',
             'MOCK_CSMS_SEND_OCPP16_REMOTE_STOP_AFTER_REMOTE_START' => '1',
             'MOCK_CSMS_SEND_OCPP16_RESET_AFTER_START_TAG' => 'RESET-16',
@@ -164,6 +166,13 @@ it('boots an OCPP 1.6J charger and reports connector status using 1.6 fields', f
         $authorizeResponse = is_string($authorizeBody) ? json_decode($authorizeBody, true, flags: JSON_THROW_ON_ERROR) : [];
         expect(!str_contains($authorizeHeaders[0] ?? '', '200'))->toBeFalse('The OCPP 1.6 CSMS should authorize the RFID tag.')
             ->and($authorizeResponse['result']['idTagInfo']['status'] ?? null)->toBe('Accepted');
+
+        $clearCacheOutput = waitForProcessOutput($mockCsms, 'OCPP 1.6 ClearCache station response:', 4_000);
+        $cacheDatabase = Database::connect($databasePath);
+        $authorizationCache = new Ocpp16AuthorizationCacheRepository($cacheDatabase);
+        expect($clearCacheOutput)->toContain('OCPP 1.6 ClearCache station response:')
+            ->and($authorizationCache->find($chargerId, 'OCPP16-TAG'))->toBeNull();
+        unset($authorizationCache, $cacheDatabase);
 
         $settingsDatabase = Database::connect($databasePath);
         $meterSettings = new DeviceModelSettingsRepository($settingsDatabase);

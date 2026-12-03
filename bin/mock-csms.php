@@ -325,6 +325,15 @@ function handleStationCall($client, string $payload, array $call, MockCsmsSessio
         sendOcpp16ConfigurationScenario($client, $call[1]);
     }
 
+    if ($ocpp16 && $action === 'StartTransaction'
+        && ($call[3]['idTag'] ?? null) === 'OCPP16-TAG'
+        && getenv('MOCK_CSMS_SEND_OCPP16_CLEAR_CACHE_AFTER_START') === '1') {
+        $messageId = 'mock-csms-ocpp16-clear-cache-' . $call[1];
+        $clearCache = json_encode([2, $messageId, 'ClearCache', new stdClass()], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        writeFrame($client, 0x1, $clearCache);
+        waitForStationResponse($client, $messageId, 'OCPP 1.6 ClearCache station response');
+    }
+
     if ($action === 'TransactionEvent') {
         triggerTransactionEventAfterStart($client, $payload, $call, $session);
         $sentPath = getenv('MOCK_CSMS_UPDATE_FIRMWARE_SENT_PATH') ?: '';

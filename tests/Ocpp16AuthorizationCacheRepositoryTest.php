@@ -26,3 +26,18 @@ it('persists authorization results for offline OCPP 1.6 use and ignores expired 
         ->and($cache->find($chargerId, 'TAG-EXPIRED'))->toBeNull()
         ->and($cache->find($chargerId, 'TAG-MISSING'))->toBeNull();
 });
+
+it('clears only the selected charger authorization cache', function (): void {
+    $database = Database::connect(':memory:');
+    $chargers = new ChargerRepository($database);
+    $firstChargerId = $chargers->createDefault();
+    $secondChargerId = $chargers->createDefault();
+    $cache = new Ocpp16AuthorizationCacheRepository($database);
+    $cache->remember($firstChargerId, 'TAG-FIRST', ['status' => 'Accepted']);
+    $cache->remember($secondChargerId, 'TAG-SECOND', ['status' => 'Accepted']);
+
+    $cache->clearForCharger($firstChargerId);
+
+    expect($cache->find($firstChargerId, 'TAG-FIRST'))->toBeNull()
+        ->and($cache->find($secondChargerId, 'TAG-SECOND'))->toBe(['status' => 'Accepted']);
+})->group('unit');
